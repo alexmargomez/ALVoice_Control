@@ -45,6 +45,8 @@
   const messagesList = document.getElementById("messages-list");
   const voiceLiveBar = document.getElementById("voice-live-bar");
   const voiceLiveText = document.getElementById("voice-live-text");
+  const btnMuteMic = document.getElementById("btn-mute-mic");
+  const btnDiscardAudio = document.getElementById("btn-discard-audio");
   const btnCancelTask = document.getElementById("btn-cancel-task");
   const manualForm = document.getElementById("manual-form");
   const manualInput = document.getElementById("manual-input");
@@ -122,7 +124,7 @@
   let lastDispatchedAt = 0;
   let dictateBuffer = "";
   let dictateInterim = "";
-  let dictateSubmitted = false;
+  let isMicMuted = false;
   let audioCtx = null;
   let analyser = null;
   let micStream = null;
@@ -489,7 +491,8 @@
 
     const contState = isDictating ? "idle" : state;
     btnVoiceToggle.setAttribute("data-state", contState);
-    const activeContVisual = contState === "listening" || contState === "working" || contState === "speaking";
+    const activeContVisual =
+      contState === "listening" || contState === "working" || contState === "speaking" || contState === "muted";
     const enlargeListening = contState === "listening" || contState === "speaking";
     if (micBtnWrap) {
       micBtnWrap.classList.toggle("is-active", enlargeListening);
@@ -498,6 +501,17 @@
     iconMicActive.classList.toggle("hidden", !activeContVisual);
     micHalo.classList.toggle("is-passive-pulse", contState === "listening" && (visualizerBlocked || !micStream));
     voiceLiveBar.setAttribute("data-active-mode", state);
+
+    if (btnMuteMic) {
+      const showMute = voiceMode === "continuous";
+      btnMuteMic.classList.toggle("hidden", !showMute);
+      btnMuteMic.classList.toggle("is-muted", isMicMuted);
+      btnMuteMic.setAttribute("aria-pressed", isMicMuted ? "true" : "false");
+      btnMuteMic.textContent = isMicMuted ? "Activar mic" : "Silenciar mic";
+    }
+    if (btnDiscardAudio) {
+      btnDiscardAudio.classList.toggle("hidden", voiceMode !== "dictate");
+    }
 
     if (state === "idle" && !isWorking) {
       voiceLiveBar.classList.add("hidden");
@@ -755,11 +769,13 @@
   }
 
   function startRecognitionNow() {
-    if (voiceMode === "off" || isSpeaking || isRecognitionActive) return false;
+    if (voiceMode === "off" || isSpeaking || isRecognitionActive || (voiceMode === "continuous" && isMicMuted)) {
+      return false;
+    }
     recognition = initSpeechRecognition();
     if (!recognition) return false;
     recognition.lang = langFallbacks[langFallbackIndex] || "";
-    recognition.continuous = voiceMode === "continuous" && !isMobileDevice;
+    recognition.continuous = !isMobileDevice;
     try {
       recognition.start();
       return true;
@@ -771,8 +787,8 @@
     }
   }
 
-  // Natural Neural TTS (with seamless local voice fallback) + Auto-Resume Continuous Listening
-  async function speakResponse(text) {
+  // Natural Neural TTS (progressive HTTP audio streaming + browser fallback) + Auto-Resume Continuous Listening
+  function speakResponse(text) {
     const cleanText = (text || "").trim();
     stopActiveAudioOutput();
     if (!cleanText || voiceMode !== "continuous") {
@@ -810,11 +826,11 @@
       } else {
         utter.lang = "es-CO";
       }
-      utter.rate = 1.03;
+      utter.rate = 1.1;
       utter.onend = finishSpeaking;
       utter.onerror = finishSpeaking;
 
-      const watchdogMs = Math.max(4500, Math.min(24000, cleanText.length * 95));
+      const watchdogMs = Math.max(4000, Math.min(22000, cleanText.length * 90));
       speechWatchdogTimer = setTimeout(finishSpeaking, watchdogMs);
 
       try {
@@ -825,42 +841,19 @@
       }
     };
 
-    const controller = new AbortController();
-    ttsAbortController = controller;
     try {
-      const resp = await fetch("/api/voice/tts", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken,
-        },
-        body: JSON.stringify({ text: cleanText }),
-        signal: controller.signal,
-      });
-      if (!isSpeaking || settled) return;
-      if (!resp.ok) {
-        speakWithBrowserFallback();
-        return;
-      }
-      const audioBlob = await resp.blob();
-      if (!isSpeaking || settled) return;
-      if (!audioBlob || !audioBlob.size) {
-        speakWithBrowserFallback();
-        return;
-      }
-
-      ttsObjectUrl = URL.createObjectURL(audioBlob);
+      const streamUrl = `/api/voice/tts?text=${encodeURIComponent(cleanText.slice(0, 600))}&_ts=${Date.now()}`;
       ttsAudio.muted = false;
-      ttsAudio.src = ttsObjectUrl;
+      ttsAudio.src = streamUrl;
       ttsAudio.onended = finishSpeaking;
       ttsAudio.onerror = () => speakWithBrowserFallback();
 
-      speechWatchdogTimer = setTimeout(finishSpeaking, 26000);
-      await ttsAudio.play();
-    } catch (err) {
-      if (err && err.name === "AbortError") {
-        return;
+      speechWatchdogTimer = setTimeout(finishSpeaking, 24000);
+      const playPromise = ttsAudio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => speakWithBrowserFallback());
       }
+    } catch {
       speakWithBrowserFallback();
     }
   }
@@ -868,6 +861,10 @@
   function resumeListeningIfContinuous() {
     if (voiceMode !== "continuous") {
       setVoiceUiState(isWorking ? "working" : "idle");
+      return;
+    }
+    if (isMicMuted) {
+      setVoiceUiState("muted", "Micrófono silenciado · Escucha activa en pausa");
       return;
     }
     setVoiceUiState("listening", "Escuchando continuamente...");
@@ -950,7 +947,7 @@
     };
 
     rec.onresult = (event) => {
-      if (isSpeaking || voiceMode === "off") return;
+      if (isSpeaking || voiceMode === "off" || (voiceMode === "continuous" && isMicMuted)) return;
       let interim = "";
       let finalChunk = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -967,18 +964,11 @@
         if (finalChunk.trim()) {
           dictateBuffer = `${dictateBuffer} ${finalChunk.trim()}`.trim();
           dictateInterim = "";
-          const readyPrompt = dictateBuffer.trim();
-          if (readyPrompt && !dictateSubmitted) {
-            dictateSubmitted = true;
-            stopContinuousVoice();
-            dispatchPrompt(readyPrompt);
-          }
-          return;
         }
         const preview = `${dictateBuffer} ${dictateInterim}`.trim();
-        if (preview) {
-          voiceLiveText.textContent = `Audio: "${preview}..."`;
-        }
+        voiceLiveText.textContent = preview
+          ? `Audio: "${preview}"`
+          : "Grabando audio... toca el botón rojo para enviar.";
         return;
       }
 
@@ -1008,21 +998,24 @@
       }
 
       if (voiceMode === "dictate") {
-        const pending = `${dictateBuffer} ${dictateInterim}`.trim();
-        stopContinuousVoice();
-        if (pending && !dictateSubmitted) {
-          dictateSubmitted = true;
-          dispatchPrompt(pending);
+        if (dictateInterim) {
+          dictateBuffer = `${dictateBuffer} ${dictateInterim}`.trim();
+          dictateInterim = "";
         }
-        return;
-      }
-
-      if (voiceMode === "continuous" && !isSpeaking) {
         clearRestartTimer();
         restartTimer = setTimeout(() => {
           restartTimer = null;
           startRecognitionNow();
-        }, isMobileDevice ? 350 : 240);
+        }, isMobileDevice ? 150 : 120);
+        return;
+      }
+
+      if (voiceMode === "continuous" && !isSpeaking && !isMicMuted) {
+        clearRestartTimer();
+        restartTimer = setTimeout(() => {
+          restartTimer = null;
+          startRecognitionNow();
+        }, isMobileDevice ? 150 : 120);
       }
     };
 
@@ -1063,12 +1056,6 @@
           voiceLiveBar.classList.remove("hidden");
           voiceLiveText.textContent = "El reconocimiento de voz falló por red o bloqueo del navegador (prueba Chrome/Safari oficial).";
         }
-        return;
-      }
-      if (err === "no-speech" && voiceMode === "dictate") {
-        stopContinuousVoice();
-        voiceLiveBar.classList.remove("hidden");
-        voiceLiveText.textContent = "No se detectó voz; toca el micrófono para intentar de nuevo.";
       }
     };
     return rec;
@@ -1122,16 +1109,16 @@
     stopActiveAudioOutput();
     clearRestartTimer();
     isSpeaking = false;
+    isMicMuted = false;
     networkErrorCount = 0;
     dictateBuffer = "";
     dictateInterim = "";
-    dictateSubmitted = false;
 
     voiceMode = mode;
     continuousMode = mode === "continuous";
 
     if (mode === "dictate") {
-      setVoiceUiState("dictating", "Escuchando audio... habla y toca de nuevo para enviar.");
+      setVoiceUiState("dictating", "Grabando audio... toca el botón rojo para enviar.");
     } else {
       setVoiceUiState("listening", "Escuchando continuamente...");
       acquireWakeLock();
@@ -1148,6 +1135,9 @@
     voiceMode = "off";
     continuousMode = false;
     isSpeaking = false;
+    isMicMuted = false;
+    dictateBuffer = "";
+    dictateInterim = "";
     clearRestartTimer();
     stopActiveAudioOutput();
     if (recognition && isRecognitionActive) {
@@ -1163,7 +1153,6 @@
     btnDictateAudio.addEventListener("click", () => {
       if (voiceMode === "dictate") {
         const pending = `${dictateBuffer} ${dictateInterim}`.trim();
-        dictateSubmitted = Boolean(pending);
         stopContinuousVoice();
         if (pending) {
           dispatchPrompt(pending);
@@ -1174,6 +1163,39 @@
         return;
       }
       startVoiceMode("dictate");
+    });
+  }
+
+  if (btnDiscardAudio) {
+    btnDiscardAudio.addEventListener("click", () => {
+      if (voiceMode === "dictate") {
+        stopContinuousVoice();
+      }
+    });
+  }
+
+  if (btnMuteMic) {
+    btnMuteMic.addEventListener("click", () => {
+      if (voiceMode !== "continuous") return;
+      isMicMuted = !isMicMuted;
+      if (isMicMuted) {
+        clearRestartTimer();
+        if (recognition && isRecognitionActive) {
+          try { recognition.stop(); } catch {}
+        }
+        stopAcousticVisualizer();
+        if (!isSpeaking) {
+          setVoiceUiState("muted", "Micrófono silenciado · Escucha activa en pausa");
+        } else {
+          setVoiceUiState("speaking");
+        }
+      } else {
+        if (!isSpeaking) {
+          resumeListeningIfContinuous();
+        } else {
+          setVoiceUiState("speaking");
+        }
+      }
     });
   }
 

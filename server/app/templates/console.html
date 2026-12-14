@@ -68,7 +68,11 @@
             </span>
             <span id="voice-live-text" class="voice-live-text">Escuchando continuamente...</span>
           </div>
-          <button id="btn-cancel-task" type="button" class="stop-pill hidden">Detener</button>
+          <div class="voice-live-actions">
+            <button id="btn-mute-mic" type="button" class="mute-pill hidden" aria-pressed="false" title="Silenciar o reactivar micrófono">Silenciar mic</button>
+            <button id="btn-discard-audio" type="button" class="stop-pill hidden" title="Cancelar grabación sin enviar">Cancelar</button>
+            <button id="btn-cancel-task" type="button" class="stop-pill hidden">Detener</button>
+          </div>
         </div>
 
         <form id="manual-form" class="composer-pill" autocomplete="off">

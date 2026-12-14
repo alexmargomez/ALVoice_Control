@@ -52,7 +52,7 @@ class Settings(BaseSettings):
 
     voice_provider_api_key: str = ""
     tts_voice: str = "es-CO-SalomeNeural"
-    tts_rate: str = "+4%"
+    tts_rate: str = "+12%"
 
     @model_validator(mode="after")
     def resolve_panel_fallbacks(self) -> "Settings":

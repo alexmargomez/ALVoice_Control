@@ -736,6 +736,41 @@ html, body {
   border-color: var(--status-ok);
 }
 
+.voice-live-bar[data-active-mode="muted"] {
+  padding: 0.68rem 1rem;
+  border-radius: 18px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--status-warn-bg);
+  border: 1.5px solid var(--status-warn);
+}
+
+.voice-live-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.mute-pill {
+  flex-shrink: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 0.34rem 0.78rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.mute-pill.is-muted {
+  background: var(--status-warn);
+  border-color: var(--status-warn);
+  color: #111827;
+}
+
 .voice-live-info {
   display: flex;
   align-items: center;
@@ -779,6 +814,13 @@ html, body {
 
 .voice-live-bar[data-active-mode="speaking"] .wave-dots span {
   background: var(--status-ok);
+}
+
+.voice-live-bar[data-active-mode="muted"] .wave-dots span {
+  background: var(--status-warn);
+  animation: none;
+  transform: scaleY(0.45);
+  opacity: 0.65;
 }
 
 .wave-dots span:nth-child(2) { animation-delay: 0.16s; height: 16px; }
@@ -957,6 +999,11 @@ html, body {
 .mic-btn[data-state="speaking"] {
   background: var(--status-ok);
   color: #FFFFFF;
+}
+
+.mic-btn[data-state="muted"] {
+  background: var(--status-warn);
+  color: #111827;
 }
 
 /* ======================== DEDICATED SUBVIEWS (SSH & LOGS) ======================== */

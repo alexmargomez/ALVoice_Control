@@ -8,7 +8,7 @@ from app.database import SessionLocal
 
 VOICE_HINT_SUFFIX = (
     "\n\n[Modo conversación por voz activo: escribe tu respuesta completa normal en pantalla y añade al final "
-    "<resumen_voz>resumen hablado natural en 1 o 2 frases cortas, máximo 30 palabras, sin rutas, código ni tecnicismos</resumen_voz>]"
+    "<resumen_voz>resumen hablado natural en 1 frase corta, máximo 20 palabras, sin rutas, código ni tecnicismos</resumen_voz>]"
 )
 _RESUMEN_VOZ_RE = re.compile(r"<resumen_voz>([\s\S]*?)</resumen_voz>", re.IGNORECASE)
 _VOICE_HINT_RE = re.compile(r"\s*\[Modo conversación por voz activo:[\s\S]*?\]\s*", re.IGNORECASE)
@@ -96,7 +96,7 @@ def sanitize_conversation_payload(detail: dict[str, Any]) -> dict[str, Any]:
 
 
 class VoiceExecutionOrchestrator:
-    def __init__(self, client: WorkstationBridgeClient | None = None, poll_interval: float = 1.2) -> None:
+    def __init__(self, client: WorkstationBridgeClient | None = None, poll_interval: float = 0.35) -> None:
         self.client = client or bridge_client
         self.poll_interval = poll_interval
 
