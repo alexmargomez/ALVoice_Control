@@ -11,10 +11,6 @@ SSH_KEY="$HOME/.ssh/alvoice_tunnel_ed25519"
 mkdir -p "$CONFIG_DIR" "$INSTALL_DIR" "$SYSTEMD_USER_DIR" "$HOME/.ssh"
 chmod 700 "$CONFIG_DIR" "$HOME/.ssh"
 
-if ! command -v autossh >/dev/null 2>&1; then
-    echo "Notice: Install 'autossh' using your system package manager (e.g., sudo apt install -y autossh)."
-fi
-
 if [ ! -f "$SSH_KEY" ]; then
     ssh-keygen -t ed25519 -a 100 -f "$SSH_KEY" -N "" -C "alvoice-workstation-tunnel"
     echo "Generated dedicated tunnel SSH keypair: ${SSH_KEY}.pub"
