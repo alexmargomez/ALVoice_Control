@@ -36,12 +36,12 @@ cd ALVoice_Control
 cp .env.example .env
 ```
 
-Genera `APP_SECRET_KEY` y define tu contraseña de PostgreSQL (`POSTGRES_PASSWORD` / `DATABASE_URL`) y dominio HTTPS (`ALLOWED_ORIGINS`) en `.env`:
+Define `DB_PASSWORD` y `APP_SECRET_KEY` (o `JWT_SECRET`) en `.env`:
 ```bash
 python3 -c "import secrets; print('APP_SECRET_KEY=' + secrets.token_hex(32))"
 ```
 
-Levanta la plataforma (abre en el firewall del VPS el puerto HTTPS de tu proxy inverso y el puerto TCP `2224` para el túnel SSH):
+Levanta la plataforma (puerto web interno `8000` expuesto en `8094`, y puerto TCP `2224` para el túnel SSH):
 ```bash
 docker compose up -d --build
 ```

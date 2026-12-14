@@ -4,13 +4,13 @@ services:
     container_name: alvoice-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-alvoice}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      POSTGRES_DB: ${POSTGRES_DB:-alvoice_control}
+      POSTGRES_USER: "${DB_USER:-${POSTGRES_USER:-alvoice}}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:-${POSTGRES_PASSWORD:-alvoice_db_pass}}"
+      POSTGRES_DB: "${DB_NAME:-${POSTGRES_DB:-alvoice_control}}"
     volumes:
       - alvoice_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-alvoice} -d ${POSTGRES_DB:-alvoice_control}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-${POSTGRES_USER:-alvoice}} -d ${DB_NAME:-${POSTGRES_DB:-alvoice_control}}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -37,14 +37,33 @@ services:
       dockerfile: Dockerfile
     container_name: alvoice-web
     restart: unless-stopped
-    env_file:
-      - .env
     environment:
-      BRIDGE_UPSTREAM_URL: ${BRIDGE_UPSTREAM_URL:-http://tunnel:19443}
-      AUTHORIZED_KEYS_PATH: ${AUTHORIZED_KEYS_PATH:-/etc/alvoice-ssh/authorized_keys}
-      TUNNEL_PUBLIC_SSH_PORT: ${TUNNEL_SSH_PORT:-2224}
+      APP_NAME: "${APP_NAME:-ALVoice Control}"
+      APP_ENV: "${APP_ENV:-production}"
+      APP_SECRET_KEY: "${APP_SECRET_KEY:-}"
+      JWT_SECRET: "${JWT_SECRET:-}"
+      TOTP_ENCRYPTION_KEY: "${TOTP_ENCRYPTION_KEY:-}"
+      DATABASE_URL: "${DATABASE_URL:-}"
+      DB_HOST: "${DB_HOST:-postgres}"
+      DB_PORT: "${DB_PORT:-5432}"
+      DB_NAME: "${DB_NAME:-${POSTGRES_DB:-alvoice_control}}"
+      DB_USER: "${DB_USER:-${POSTGRES_USER:-alvoice}}"
+      DB_PASSWORD: "${DB_PASSWORD:-${POSTGRES_PASSWORD:-alvoice_db_pass}}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
+      SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-12}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
+      MAX_LOGIN_ATTEMPTS: "${MAX_LOGIN_ATTEMPTS:-5}"
+      LOGIN_WINDOW_SECONDS: "${LOGIN_WINDOW_SECONDS:-600}"
+      ACCOUNT_LOCKOUT_MINUTES: "${ACCOUNT_LOCKOUT_MINUTES:-15}"
+      BRIDGE_UPSTREAM_URL: "${BRIDGE_UPSTREAM_URL:-http://tunnel:19443}"
+      BRIDGE_SHARED_SECRET: "${BRIDGE_SHARED_SECRET:-}"
+      BRIDGE_TIMEOUT_SECONDS: "${BRIDGE_TIMEOUT_SECONDS:-30}"
+      AUTHORIZED_KEYS_PATH: "${AUTHORIZED_KEYS_PATH:-/etc/alvoice-ssh/authorized_keys}"
+      TUNNEL_PUBLIC_SSH_PORT: "${TUNNEL_SSH_PORT:-2224}"
+      TUNNEL_SSH_USER: "${TUNNEL_SSH_USER:-alvoice_tunnel}"
+      VOICE_PROVIDER_API_KEY: "${VOICE_PROVIDER_API_KEY:-}"
     ports:
-      - "${WEB_BIND_HOST:-127.0.0.1}:${WEB_PORT:-8000}:8000"
+      - "${WEB_PORT:-8094}:8000"
     volumes:
       - alvoice_ssh_keys:/etc/alvoice-ssh
     depends_on:

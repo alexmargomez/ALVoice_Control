@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT_DIR / "workstation"))
 import pytest
 from fastapi.testclient import TestClient
 from app.cli import create_or_update_admin
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.main import app
 from app.security.crypto import sign_bridge_request
 from app.security.rate_limit import login_rate_limiter
@@ -312,3 +312,21 @@ def test_workstation_bridge_hmac_authentication_and_replay_protection(monkeypatc
         r_ok = ws_client.get("/v1/health", headers={"X-Bridge-Timestamp": ts, "X-Bridge-Signature": sig})
         assert r_ok.status_code == 200
         assert r_ok.json()["repositories_count"] == 1
+
+
+def test_standard_db_password_and_jwt_secret_auto_resolution():
+    panel_jwt = "f" * 64
+    cfg = Settings(
+        database_url="",
+        app_secret_key="replace-with-64-byte-hex-secret",
+        jwt_secret=panel_jwt,
+        db_host="postgres",
+        db_port=5432,
+        db_name="alvoice_control",
+        db_user="alvoice",
+        db_password="db_1f5dedadf3214c9853c6ac1f",
+        allowed_origins="https://voice.example.com",
+    )
+    assert cfg.database_url == "postgresql+psycopg://alvoice:db_1f5dedadf3214c9853c6ac1f@postgres:5432/alvoice_control"
+    assert cfg.app_secret_key == panel_jwt
+    assert cfg.parsed_allowed_origins == []
