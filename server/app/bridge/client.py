@@ -72,11 +72,18 @@ class WorkstationBridgeClient:
         title: str = "",
         project_folder: str = "",
         project_id: str = "",
+        model: str = "inherit",
     ) -> dict[str, Any]:
         return await self._request(
             "POST",
             "/v1/conversations",
-            {"prompt": prompt, "title": title, "project_folder": project_folder, "project_id": project_id},
+            {
+                "prompt": prompt,
+                "title": title,
+                "project_folder": project_folder,
+                "project_id": project_id,
+                "model": model or "inherit",
+            },
         )
 
     async def send_message(self, conversation_id: str, prompt: str) -> dict[str, Any]:

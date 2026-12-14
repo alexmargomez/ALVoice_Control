@@ -52,7 +52,10 @@
           </div>
           <h1 id="empty-heading" class="empty-title">¿En qué trabajamos?</h1>
           <p id="empty-subtitle" class="empty-sub">Toca el micrófono para conversar de forma continua o escribe abajo.</p>
-          <button id="btn-empty-pick-project" type="button" class="chip-btn">Elegir proyecto o chat activo</button>
+          <div class="empty-actions-row">
+            <button id="btn-empty-pick-project" type="button" class="chip-btn">Elegir proyecto o chat activo</button>
+            <button id="btn-clear-project" type="button" class="chip-btn chip-btn-ghost hidden">Iniciar sin proyecto</button>
+          </div>
         </section>
 
         <div id="messages-list" class="messages-list"></div>
@@ -72,6 +75,14 @@
             <button id="btn-mute-mic" type="button" class="mute-pill hidden" aria-pressed="false" title="Silenciar o reactivar micrófono">Silenciar mic</button>
             <button id="btn-discard-audio" type="button" class="stop-pill hidden" title="Cancelar grabación sin enviar">Cancelar</button>
             <button id="btn-cancel-task" type="button" class="stop-pill hidden">Detener</button>
+          </div>
+        </div>
+
+        <div id="new-chat-model-bar" class="model-picker-bar" role="radiogroup" aria-label="Modelo para nueva conversación">
+          <span class="model-picker-label">Modelo nuevo chat:</span>
+          <div class="model-segmented">
+            <button id="btn-model-neon" type="button" class="model-seg-btn active" data-model="gemini-4-neon-medium" role="radio" aria-checked="true">Neon Medium</button>
+            <button id="btn-model-carbon" type="button" class="model-seg-btn" data-model="gemini-4-carbon-medium" role="radio" aria-checked="false">Carbon Medium</button>
           </div>
         </div>
 

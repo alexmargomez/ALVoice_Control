@@ -10,6 +10,16 @@ VOICE_HINT_SUFFIX = (
     "\n\n[Modo conversación por voz activo: escribe tu respuesta completa normal en pantalla y añade al final "
     "<resumen_voz>resumen hablado natural en 1 frase corta, máximo 20 palabras, sin rutas, código ni tecnicismos</resumen_voz>]"
 )
+ALLOWED_NEW_CONVERSATION_MODELS = {
+    "gemini-4-neon-medium",
+    "gemini-4-carbon-medium",
+}
+DEFAULT_NEW_CONVERSATION_MODEL = "gemini-4-neon-medium"
+
+
+def resolve_new_conversation_model(raw_model: str) -> str:
+    candidate = (raw_model or "").strip()
+    return candidate if candidate in ALLOWED_NEW_CONVERSATION_MODELS else DEFAULT_NEW_CONVERSATION_MODEL
 _RESUMEN_VOZ_RE = re.compile(r"<resumen_voz>([\s\S]*?)</resumen_voz>", re.IGNORECASE)
 _VOICE_HINT_RE = re.compile(r"\s*\[Modo conversación por voz activo:[\s\S]*?\]\s*", re.IGNORECASE)
 
@@ -107,6 +117,7 @@ class VoiceExecutionOrchestrator:
         username: str,
         conversation_id: str = "",
         project_folder: str = "",
+        model: str = "",
         voice_reply: bool = False,
         emit: Callable[[dict[str, Any]], Awaitable[None]],
         cancel_event: asyncio.Event | None = None,
@@ -116,6 +127,7 @@ class VoiceExecutionOrchestrator:
         baseline_result = ""
         resolved_conv_id = conversation_id.strip()
         resolved_project = project_folder.strip()
+        resolved_model = resolve_new_conversation_model(model)
         conv_title = ""
         outbound_prompt = f"{prompt}{VOICE_HINT_SUFFIX}" if voice_reply else prompt
 
@@ -128,7 +140,11 @@ class VoiceExecutionOrchestrator:
                 resolved_project = resolved_project or snapshot.get("project_name", "")
                 await self.client.send_message(resolved_conv_id, outbound_prompt)
             else:
-                created = await self.client.create_conversation(prompt=outbound_prompt, project_folder=resolved_project)
+                created = await self.client.create_conversation(
+                    prompt=outbound_prompt,
+                    project_folder=resolved_project,
+                    model=resolved_model,
+                )
                 resolved_conv_id = created["conversation_id"]
                 resolved_project = created.get("project_folder") or resolved_project
 
@@ -137,6 +153,7 @@ class VoiceExecutionOrchestrator:
                     "type": "execution_started",
                     "conversation_id": resolved_conv_id,
                     "project_folder": resolved_project,
+                    "model": resolved_model,
                     "prompt": prompt,
                 }
             )

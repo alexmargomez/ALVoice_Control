@@ -1,4 +1,4 @@
-const CACHE_NAME = "alvoice-static-v7";
+const CACHE_NAME = "alvoice-static-v8";
 const STATIC_SHELL = [
   "/static/manifest.json",
   "/static/icons/icon-192.png",

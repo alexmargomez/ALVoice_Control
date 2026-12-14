@@ -15,7 +15,7 @@ from app.security.ssh_keys import (
     rotate_bridge_secret,
     sync_authorized_keys_file,
 )
-from app.voice.orchestrator import sanitize_conversation_payload
+from app.voice.orchestrator import resolve_new_conversation_model, sanitize_conversation_payload
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
 
@@ -25,6 +25,7 @@ class CreateConversationInput(BaseModel):
     title: str = ""
     project_folder: str = ""
     project_id: str = ""
+    model: str = Field(default="gemini-4-neon-medium", max_length=64)
 
 
 class RegisterSshKeyInput(BaseModel):
@@ -183,6 +184,7 @@ async def create_conversation(payload: CreateConversationInput, _: User = Depend
             title=payload.title,
             project_folder=payload.project_folder,
             project_id=payload.project_id,
+            model=resolve_new_conversation_model(payload.model),
         )
     except BridgeUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc

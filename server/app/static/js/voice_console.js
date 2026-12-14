@@ -42,12 +42,16 @@
   const emptyHeading = document.getElementById("empty-heading");
   const emptySubtitle = document.getElementById("empty-subtitle");
   const btnEmptyPickProject = document.getElementById("btn-empty-pick-project");
+  const btnClearProject = document.getElementById("btn-clear-project");
   const messagesList = document.getElementById("messages-list");
   const voiceLiveBar = document.getElementById("voice-live-bar");
   const voiceLiveText = document.getElementById("voice-live-text");
   const btnMuteMic = document.getElementById("btn-mute-mic");
   const btnDiscardAudio = document.getElementById("btn-discard-audio");
   const btnCancelTask = document.getElementById("btn-cancel-task");
+  const newChatModelBar = document.getElementById("new-chat-model-bar");
+  const btnModelNeon = document.getElementById("btn-model-neon");
+  const btnModelCarbon = document.getElementById("btn-model-carbon");
   const manualForm = document.getElementById("manual-form");
   const manualInput = document.getElementById("manual-input");
   const btnSendText = document.getElementById("btn-send-text");
@@ -99,6 +103,9 @@
   let activeConversationId = "";
   let activeConversationTitle = "";
   let activeProjectFolder = "";
+  const ALLOWED_NEW_MODELS = ["gemini-4-neon-medium", "gemini-4-carbon-medium"];
+  const storedModel = localStorage.getItem("alvoice_new_chat_model") || "";
+  let selectedNewChatModel = ALLOWED_NEW_MODELS.includes(storedModel) ? storedModel : "gemini-4-neon-medium";
   let sheetMode = "conversations";
   let cachedConversations = [];
   let cachedProjects = [];
@@ -208,19 +215,58 @@
     window.location.replace("/login");
   });
 
+  function syncNewChatModelUi() {
+    if (!newChatModelBar) return;
+    newChatModelBar.classList.toggle("hidden", Boolean(activeConversationId));
+    [btnModelNeon, btnModelCarbon].forEach((btn) => {
+      if (!btn) return;
+      const isSelected = btn.getAttribute("data-model") === selectedNewChatModel;
+      btn.classList.toggle("active", isSelected);
+      btn.setAttribute("aria-checked", isSelected ? "true" : "false");
+    });
+  }
+
+  [btnModelNeon, btnModelCarbon].forEach((btn) => {
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+      const candidate = btn.getAttribute("data-model") || "";
+      if (ALLOWED_NEW_MODELS.includes(candidate)) {
+        selectedNewChatModel = candidate;
+        localStorage.setItem("alvoice_new_chat_model", candidate);
+        syncNewChatModelUi();
+      }
+    });
+  });
+
   function updateContextPill() {
     if (activeConversationId) {
       const label = activeConversationTitle || "Conversación activa";
       activeContextTitle.textContent = activeProjectFolder ? `${activeProjectFolder} · ${label}` : label;
     } else if (activeProjectFolder) {
-      activeContextTitle.textContent = activeProjectFolder;
+      activeContextTitle.textContent = `Nuevo chat · ${activeProjectFolder}`;
       emptyHeading.textContent = activeProjectFolder;
-      emptySubtitle.textContent = "Habla o escribe para iniciar una tarea en este proyecto.";
+      emptySubtitle.textContent = "Elige modelo (Neon o Carbon Medium) y habla o escribe para iniciar.";
     } else {
-      activeContextTitle.textContent = "Nueva conversación";
+      activeContextTitle.textContent = "Nueva conversación (Sin proyecto)";
       emptyHeading.textContent = "¿En qué trabajamos?";
-      emptySubtitle.textContent = "Toca el micrófono para conversar de forma continua o escribe abajo.";
+      emptySubtitle.textContent = "Chat general sin proyecto · Elige modelo (Neon o Carbon Medium) y habla o escribe.";
     }
+    if (btnClearProject) {
+      btnClearProject.classList.toggle("hidden", Boolean(activeConversationId) || !activeProjectFolder);
+    }
+    syncNewChatModelUi();
+  }
+
+  function startProjectlessNewChat() {
+    activeConversationId = "";
+    activeConversationTitle = "";
+    activeProjectFolder = "";
+    clearWorkingTurn();
+    messagesList.innerHTML = "";
+    syncEmptyStateVisibility();
+    updateContextPill();
+    contextModal.classList.add("hidden");
+    switchMainView("voice");
   }
 
   // Safe DOM Markdown Renderer (Headings, Lists, Bold, Inline Code, Fenced Code Blocks)
@@ -659,6 +705,7 @@
         prompt: clean,
         conversation_id: activeConversationId,
         project_folder: activeProjectFolder,
+        model: activeConversationId ? "" : selectedNewChatModel,
         voice_reply: continuousMode,
       })
     );
@@ -1267,6 +1314,23 @@
     const q = sheetSearch.value.trim().toLowerCase();
     sheetList.innerHTML = "";
 
+    const showGeneralOption = !q || "nueva conversacion sin proyecto general libre".includes(q);
+    if (showGeneralOption) {
+      const freeBtn = document.createElement("button");
+      freeBtn.type = "button";
+      freeBtn.className = "sheet-item sheet-item-general";
+      const freeTitle = document.createElement("div");
+      freeTitle.className = "sheet-item-title";
+      freeTitle.textContent = "+ Nueva conversación sin proyecto";
+      const freeSub = document.createElement("div");
+      freeSub.className = "sheet-item-sub";
+      freeSub.textContent = "Chat general en tu PC sin vincular a ninguna carpeta";
+      freeBtn.appendChild(freeTitle);
+      freeBtn.appendChild(freeSub);
+      freeBtn.addEventListener("click", startProjectlessNewChat);
+      sheetList.appendChild(freeBtn);
+    }
+
     if (sheetMode === "conversations") {
       const filtered = cachedConversations.filter(
         (c) =>
@@ -1274,7 +1338,7 @@
           (c.title || "").toLowerCase().includes(q) ||
           (c.project_name || "").toLowerCase().includes(q)
       );
-      if (!filtered.length) {
+      if (!filtered.length && !showGeneralOption) {
         sheetList.textContent = "No hay conversaciones que coincidan.";
         return;
       }
@@ -1314,7 +1378,7 @@
       });
     } else {
       const filtered = cachedProjects.filter((p) => !q || p.folder.toLowerCase().includes(q));
-      if (!filtered.length) {
+      if (!filtered.length && !showGeneralOption) {
         sheetList.textContent = "No hay proyectos que coincidan.";
         return;
       }
@@ -1349,6 +1413,9 @@
 
   btnOpenContext.addEventListener("click", openContextModal);
   btnEmptyPickProject.addEventListener("click", openContextModal);
+  if (btnClearProject) {
+    btnClearProject.addEventListener("click", startProjectlessNewChat);
+  }
   btnCloseModal.addEventListener("click", () => contextModal.classList.add("hidden"));
   contextModal.addEventListener("click", (ev) => {
     if (ev.target === contextModal) contextModal.classList.add("hidden");

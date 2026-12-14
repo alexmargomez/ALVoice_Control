@@ -47,6 +47,7 @@ def _build_valid_ed25519_pubkey(comment: str = "workstation-linux") -> str:
 class FakeBridgeClient:
     def __init__(self) -> None:
         self.polls = 0
+        self.last_created_model = ""
 
     async def health(self):
         return {"status": "online", "daemon_pid": 1234, "daemon_version": "2.40.0", "repositories_count": 3}
@@ -57,8 +58,16 @@ class FakeBridgeClient:
     async def list_conversations(self, limit: int = 40):
         return [{"id": "conv-101", "title": "Fix tax rounding", "summary": "Tax fix", "run_state": "RUN_STATE_IDLE", "project_name": "billing_core"}]
 
-    async def create_conversation(self, prompt: str, title: str = "", project_folder: str = "", project_id: str = ""):
+    async def create_conversation(
+        self,
+        prompt: str,
+        title: str = "",
+        project_folder: str = "",
+        project_id: str = "",
+        model: str = "inherit",
+    ):
         self.polls = 0
+        self.last_created_model = model
         return {"conversation_id": "conv-202", "project_folder": project_folder or "billing_core", "run_state": "RUN_STATE_RUNNING"}
 
     async def send_message(self, conversation_id: str, prompt: str):
@@ -257,6 +266,7 @@ def test_visual_ssh_key_tab_file_sync_mfa_websocket_and_audit_logging(monkeypatc
                     "action": "utterance",
                     "prompt": "Corrige el redondeo en el módulo de impuestos y corre los tests",
                     "project_folder": "billing_core",
+                    "model": "gemini-4-carbon-medium",
                 }
             )
 
@@ -274,6 +284,7 @@ def test_visual_ssh_key_tab_file_sync_mfa_websocket_and_audit_logging(monkeypatc
             completed = events[-1]
             assert "redondeo de impuestos" in completed["final_result"]
             assert completed["files_affected"] == ["src/tax/calculator.py", "tests/test_calculator.py"]
+            assert fake_bridge.last_created_model == "gemini-4-carbon-medium"
 
         # Verify persisted execution log via Audit API
         logs_resp = client.get("/api/audit/logs?project_folder=billing_core&status=COMPLETED")
@@ -421,7 +432,16 @@ def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypat
         assert 'id="btn-voice-toggle"' in home.text
         assert 'id="btn-mute-mic"' in home.text
         assert 'id="btn-discard-audio"' in home.text
+        assert 'data-model="gemini-4-neon-medium"' in home.text
+        assert 'data-model="gemini-4-carbon-medium"' in home.text
+        assert 'id="btn-clear-project"' in home.text
         assert "media-src 'self' blob: data:" in home.headers["content-security-policy"]
+
+        from app.voice.orchestrator import resolve_new_conversation_model
+
+        assert resolve_new_conversation_model("gemini-4-neon-medium") == "gemini-4-neon-medium"
+        assert resolve_new_conversation_model("gemini-4-carbon-medium") == "gemini-4-carbon-medium"
+        assert resolve_new_conversation_model("unsupported-model") == "gemini-4-neon-medium"
 
         no_csrf_tts = client.post("/api/voice/tts", json={"text": "Listo."})
         assert no_csrf_tts.status_code == 403
