@@ -101,6 +101,22 @@ class FakeBridgeClient:
     async def cancel_conversation(self, conversation_id: str):
         return {"conversation_id": conversation_id, "cancelled": True}
 
+    async def inspect_file(self, path: str, start_line: int = 0, end_line: int = 0):
+        return {
+            "filename": os.path.basename(path),
+            "path": path,
+            "rel_path": path.lstrip("/"),
+            "repo_name": "billing_core",
+            "vcs": "git",
+            "diff_source": "Cambios locales sin confirmar",
+            "diff": "@@ -1,2 +1,2 @@\n-old = 1\n+new = 2",
+            "additions": 1,
+            "deletions": 1,
+            "start_line": start_line,
+            "end_line": end_line,
+            "lines": [{"num": 1, "text": "new = 2", "highlight": True}],
+        }
+
 
 @pytest.fixture(scope="module", autouse=True)
 def setup_env_and_cleanup():
@@ -459,3 +475,27 @@ def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypat
         assert ok_stream.status_code == 200
         assert ok_stream.headers["content-type"].startswith("audio/mpeg")
         assert ok_stream.content == b"ID3-STREAM-CHUNK-1-CHUNK-2"
+
+        assert 'id="file-inspector-modal"' in home.text
+        import app.api.workspace_routes as workspace_routes
+
+        monkeypatch.setattr(workspace_routes, "bridge_client", FakeBridgeClient())
+        insp = client.get("/api/workspace/file-inspect?path=/srv/projects/billing_core/tax.py&start_line=1&end_line=1")
+        assert insp.status_code == 200
+        assert insp.json()["additions"] == 1
+        assert "+new = 2" in insp.json()["diff"]
+
+
+def test_workstation_file_inspector_security_and_git_diff():
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc_etc:
+        local_bridge_agent.inspect_repository_file("/etc/passwd")
+    assert exc_etc.value.status_code in (403, 404)
+
+    target_file = str(ROOT_DIR / "server" / "app" / "templates" / "console.html")
+    result = local_bridge_agent.inspect_repository_file(f"file://{target_file}#L1-L5", start_line=1, end_line=5)
+    assert result["filename"] == "console.html"
+    assert result["repo_name"] == "ALVoice_Control"
+    assert result["vcs"] == "git"
+    assert any(ln["highlight"] for ln in result["lines"])

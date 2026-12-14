@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import subprocess
 import time
 import urllib.parse
 from pathlib import Path
@@ -252,6 +253,203 @@ class CreateConversationPayload(BaseModel):
 
 class SendMessagePayload(BaseModel):
     prompt: str = Field(min_length=1, max_length=16000)
+
+
+_BLOCKED_DIR_NAMES = {".ssh", ".gnupg", ".aws", ".kube", ".docker", "alvoice"}
+_BLOCKED_FILE_NAMES = {
+    ".env",
+    ".env.local",
+    ".env.production",
+    "workstation.env",
+    "authorized_keys",
+    "id_rsa",
+    "id_ed25519",
+}
+
+
+def _find_enclosing_vcs_root(file_path: Path) -> tuple[Path | None, str]:
+    for parent in (file_path.parent, *file_path.parents):
+        if (parent / ".git").exists():
+            return parent, "git"
+        if (parent / ".svn").exists():
+            return parent, "svn"
+    return None, "none"
+
+
+def _resolve_inspectable_file(raw_path: str) -> tuple[Path, Path | None, str]:
+    cleaned = urllib.parse.unquote((raw_path or "").strip())
+    if cleaned.startswith("file://"):
+        cleaned = cleaned.removeprefix("file://")
+    cleaned = cleaned.split("#", 1)[0].strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Missing file path")
+
+    try:
+        target = Path(cleaned).expanduser().resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Invalid file path") from exc
+
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail=f"File '{os.path.basename(cleaned)}' not found")
+
+    lower_name = target.name.lower()
+    if lower_name in _BLOCKED_FILE_NAMES or lower_name.endswith((".pem", ".key")):
+        raise HTTPException(status_code=403, detail="Access to sensitive credential files is restricted")
+
+    if any(part in _BLOCKED_DIR_NAMES for part in target.parts):
+        raise HTTPException(status_code=403, detail="Access to protected directory is restricted")
+
+    target_str = str(target)
+    if target_str.startswith(("/etc/", "/proc/", "/sys/", "/root/")):
+        raise HTTPException(status_code=403, detail="System files cannot be inspected")
+
+    repo_root, vcs = _find_enclosing_vcs_root(target)
+    allowed = False
+
+    repos_base = Path(REPOS_ROOT).expanduser().resolve()
+    if repos_base.is_dir() and (target == repos_base or repos_base in target.parents):
+        allowed = True
+
+    if not allowed:
+        _, id_by_path = load_registered_projects_index()
+        for reg_path in id_by_path:
+            reg_resolved = Path(reg_path).resolve()
+            if reg_resolved in target.parents:
+                allowed = True
+                break
+
+    if not allowed and repo_root is not None:
+        try:
+            if os.stat(repo_root).st_uid == os.getuid():
+                allowed = True
+        except OSError:
+            pass
+
+    if not allowed:
+        raise HTTPException(status_code=403, detail="File is outside authorized workspace repositories")
+
+    return target, repo_root, vcs
+
+
+def _run_vcs_cmd(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
+    try:
+        res = subprocess.run(
+            args,
+            cwd=str(cwd) if cwd else None,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=4.0,
+            check=False,
+        )
+        return res.returncode, res.stdout
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+
+
+def inspect_repository_file(raw_path: str, start_line: int = 0, end_line: int = 0) -> dict[str, Any]:
+    target, repo_root, vcs = _resolve_inspectable_file(raw_path)
+    try:
+        file_size = target.stat().st_size
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="Unable to stat file") from exc
+
+    if file_size > 1_500_000:
+        raise HTTPException(status_code=413, detail="File too large for inline inspection")
+
+    raw_bytes = target.read_bytes()
+    if b"\x00" in raw_bytes[:4096]:
+        raise HTTPException(status_code=415, detail="Binary files cannot be displayed as text")
+
+    text_content = raw_bytes.decode("utf-8", errors="replace")
+    all_lines = text_content.splitlines()
+    total_lines = len(all_lines)
+
+    rel_path = str(target.relative_to(repo_root)) if repo_root and repo_root in target.parents else target.name
+    repo_name = repo_root.name if repo_root else ""
+
+    diff_text = ""
+    diff_source = ""
+    if vcs == "git" and repo_root:
+        code, out = _run_vcs_cmd(["git", "diff", "--no-color", "-U4", "HEAD", "--", rel_path], cwd=repo_root)
+        if code != 0 or not out.strip():
+            _, out = _run_vcs_cmd(["git", "diff", "--no-color", "-U4", "--", rel_path], cwd=repo_root)
+        if out.strip():
+            diff_text = out
+            diff_source = "Cambios locales sin confirmar"
+        else:
+            tracked_code, _ = _run_vcs_cmd(["git", "ls-files", "--error-unmatch", "--", rel_path], cwd=repo_root)
+            if tracked_code != 0:
+                preview_lines = all_lines[:220]
+                body = "\n".join(f"+{ln}" for ln in preview_lines)
+                diff_text = f"--- /dev/null\n+++ b/{rel_path}\n@@ -0,0 +1,{len(preview_lines)} @@\n{body}"
+                diff_source = "Archivo nuevo sin confirmar"
+            else:
+                _, head_out = _run_vcs_cmd(
+                    ["git", "show", "--no-color", "--format=", "-U4", "HEAD", "--", rel_path],
+                    cwd=repo_root,
+                )
+                if head_out.strip():
+                    diff_text = head_out
+                    diff_source = "Último commit (HEAD)"
+    elif vcs == "svn" and repo_root:
+        _, out = _run_vcs_cmd(["svn", "diff", rel_path], cwd=repo_root)
+        if out.strip():
+            diff_text = out
+            diff_source = "Cambios SVN locales"
+
+    additions = 0
+    deletions = 0
+    for dline in diff_text.splitlines():
+        if dline.startswith("+") and not dline.startswith("+++"):
+            additions += 1
+        elif dline.startswith("-") and not dline.startswith("---"):
+            deletions += 1
+
+    if len(diff_text) > 48000:
+        diff_text = diff_text[:48000] + "\n... (diff truncado para vista móvil)"
+
+    s_line = max(0, int(start_line or 0))
+    e_line = max(s_line, int(end_line or 0)) if s_line > 0 else 0
+    if s_line > 0 and total_lines > 0:
+        s_clamped = min(s_line, total_lines)
+        e_clamped = min(max(s_clamped, e_line or s_clamped), total_lines)
+        win_start = max(1, s_clamped - 18)
+        win_end = min(total_lines, max(e_clamped + 24, win_start + 90))
+    else:
+        s_clamped, e_clamped = 0, 0
+        win_start = 1
+        win_end = min(total_lines, 240)
+
+    excerpt = [
+        {
+            "num": idx,
+            "text": all_lines[idx - 1][:500],
+            "highlight": bool(s_clamped and s_clamped <= idx <= e_clamped),
+        }
+        for idx in range(win_start, win_end + 1)
+    ]
+
+    return {
+        "filename": target.name,
+        "path": str(target),
+        "rel_path": rel_path,
+        "repo_name": repo_name,
+        "vcs": vcs,
+        "total_lines": total_lines,
+        "diff_source": diff_source,
+        "diff": diff_text,
+        "additions": additions,
+        "deletions": deletions,
+        "start_line": s_clamped,
+        "end_line": e_clamped,
+        "lines": excerpt,
+    }
+
+
+@app.get("/v1/files/inspect")
+async def inspect_file_endpoint(path: str, start_line: int = 0, end_line: int = 0):
+    return inspect_repository_file(path, start_line=start_line, end_line=end_line)
 
 
 @app.get("/v1/health")
