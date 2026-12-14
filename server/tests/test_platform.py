@@ -387,14 +387,28 @@ def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypat
 
     async def fake_synth(text: str, voice: str, rate: str) -> bytes:
         assert voice == "es-CO-SalomeNeural"
+        assert rate == "+12%"
         return b"ID3-FAKE-NEURAL-MP3"
 
+    async def fake_open_stream(text: str, voice: str, rate: str):
+        assert voice == "es-CO-SalomeNeural"
+        assert rate == "+12%"
+
+        async def _iter():
+            yield b"ID3-STREAM-CHUNK-1"
+            yield b"-CHUNK-2"
+
+        return _iter()
+
     monkeypatch.setattr(voice_routes, "synthesize_neural_mp3", fake_synth)
+    monkeypatch.setattr(voice_routes, "open_neural_mp3_stream", fake_open_stream)
 
     create_or_update_admin("voice_tester", "StrongPass#2026!Secure", reset_mfa=True)
     with TestClient(app) as client:
         unauth_tts = client.post("/api/voice/tts", json={"text": "Hola"})
         assert unauth_tts.status_code == 401
+        unauth_stream = client.get("/api/voice/tts?text=Hola")
+        assert unauth_stream.status_code == 401
 
         r1 = client.post("/api/auth/login", json={"username": "voice_tester", "password": "StrongPass#2026!Secure"})
         d1 = r1.json()
@@ -405,6 +419,8 @@ def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypat
         home = client.get("/")
         assert 'id="btn-dictate-audio"' in home.text
         assert 'id="btn-voice-toggle"' in home.text
+        assert 'id="btn-mute-mic"' in home.text
+        assert 'id="btn-discard-audio"' in home.text
         assert "media-src 'self' blob: data:" in home.headers["content-security-policy"]
 
         no_csrf_tts = client.post("/api/voice/tts", json={"text": "Listo."})
@@ -418,3 +434,8 @@ def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypat
         assert ok_tts.status_code == 200
         assert ok_tts.headers["content-type"].startswith("audio/mpeg")
         assert ok_tts.content == b"ID3-FAKE-NEURAL-MP3"
+
+        ok_stream = client.get("/api/voice/tts?text=Listo+en+streaming")
+        assert ok_stream.status_code == 200
+        assert ok_stream.headers["content-type"].startswith("audio/mpeg")
+        assert ok_stream.content == b"ID3-STREAM-CHUNK-1-CHUNK-2"
