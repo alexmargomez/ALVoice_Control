@@ -2,188 +2,261 @@
 <html lang="es" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <meta name="has-ssh-key" content="{{ 'true' if has_ssh_key else 'false' }}">
   <title>{{ app_name }} · Consola de Voz Continua</title>
   <link rel="manifest" href="/static/manifest.json">
   <link rel="stylesheet" href="/static/css/app.css">
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-left">
-      <span class="brand-pill">{{ app_name }}</span>
-      <span id="tunnel-badge" class="tunnel-badge" title="Estado del enlace con la estación local">
-        <span id="tunnel-dot" class="status-dot"></span>
-        <span id="tunnel-label" class="tabular-nums">Verificando...</span>
-      </span>
-    </div>
-    <nav class="topbar-nav" aria-label="Navegación principal">
-      <button id="tab-voice" type="button" class="nav-tab active">Voz</button>
-      <button id="tab-ssh" type="button" class="nav-tab">Llave SSH</button>
-      <button id="tab-audit" type="button" class="nav-tab">Logs</button>
-      <button id="btn-theme" type="button" class="nav-tab" title="Alternar tema claro/oscuro">Tema</button>
-      <button id="btn-logout" type="button" class="nav-tab" title="Cerrar sesión ({{ username }})">Salir</button>
-    </nav>
-  </header>
-
-  <!-- VIEW 1: MINIMALIST CONTINUOUS VOICE CONSOLE -->
-  <main id="view-voice" class="voice-stage">
-    <button id="btn-open-context" type="button" class="context-selector-bar" aria-label="Seleccionar conversación o proyecto">
-      <div class="context-meta">
-        <div id="active-context-kind" class="context-label">Conversación Nueva</div>
-        <div id="active-context-title" class="context-title">Toca para elegir chat existente o proyecto local</div>
-      </div>
-      <span class="btn btn-ghost btn-compact">Cambiar</span>
+<body class="app-body">
+  <header class="app-header">
+    <button id="btn-open-context" type="button" class="context-pill" aria-label="Cambiar conversación o proyecto">
+      <span id="tunnel-dot" class="status-dot" title="Estado del túnel"></span>
+      <span id="active-context-title" class="context-pill-text">Nueva conversación</span>
+      <svg class="icon-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path d="M5.5 7.75L10 12.25L14.5 7.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
     </button>
 
-    <section class="orb-zone" aria-live="polite">
-      <div class="orb-wrapper">
-        <div id="orb-ring-outer" class="orb-ring orb-ring-outer"></div>
-        <div id="orb-ring-inner" class="orb-ring"></div>
-        <button id="btn-orb" type="button" class="orb-core" data-state="idle" aria-label="Iniciar o pausar conversación continua">
-          <span id="orb-icon" class="orb-icon-dot">●</span>
-          <span id="orb-caption" class="orb-caption-text">INICIAR VOZ</span>
-        </button>
-      </div>
-      <h2 id="voice-heading" class="voice-state-heading">Conversación continua en espera</h2>
-      <p id="voice-subtitle" class="voice-state-sub">Toca el núcleo central para mantener el micrófono abierto y hablar sin usar las manos.</p>
-    </section>
-
-    <div class="voice-bottom-stack">
-      <section class="live-card">
-        <div id="live-card-label" class="live-card-label">Actividad Reciente</div>
-        <div id="live-card-body" class="live-card-body">Selecciona una conversación activa o un proyecto y habla con naturalidad.</div>
-      </section>
-
-      <div class="dock-controls">
-        <button id="btn-toggle-mic" type="button" class="btn btn-primary">Activar Escucha Continua</button>
-        <button id="btn-cancel-task" type="button" class="btn btn-danger hidden">Detener Ejecución</button>
-        <button id="btn-new-chat" type="button" class="btn btn-ghost">Nuevo Chat</button>
-        <button id="btn-toggle-keyboard" type="button" class="btn btn-ghost">Teclado</button>
-      </div>
-
-      <form id="manual-form" class="manual-prompt-row hidden">
-        <input id="manual-input" type="text" class="input-control" placeholder="Escribe una instrucción directa..." maxlength="8000">
-        <button type="submit" class="btn btn-primary">Enviar</button>
-      </form>
+    <div class="header-actions">
+      <button id="btn-new-chat" type="button" class="icon-btn" title="Nueva conversación" aria-label="Nueva conversación">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button id="btn-open-menu" type="button" class="icon-btn" title="Menú y configuración" aria-label="Abrir menú">
+        <span id="ssh-alert-dot" class="alert-pip hidden"></span>
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
     </div>
-  </main>
+  </header>
 
-  <!-- VIEW 2: LARGE VISUAL SSH PUBLIC KEY & TUNNEL PAIRING -->
-  <section id="view-ssh" class="ssh-container hidden" aria-label="Configuración visual de llave pública SSH y túnel">
-    <div class="ssh-hero-banner">
-      <div>
-        <span class="ssh-step-pill">Vinculación Visual del Túnel SSH Inverso</span>
-        <h2 class="ssh-hero-title">Pega la llave pública SSH de tu estación local</h2>
-        <p class="ssh-hero-sub">
-          Ejecuta <code>bash workstation/setup_workstation.sh</code> en tu computador local, copia la llave pública generada (<code>~/.ssh/alvoice_tunnel_ed25519.pub</code>) y pégala en el panel inferior. El servidor la validará e instalará automáticamente en el contenedor aislado de túnel con permisos restringidos.
-        </p>
+  <!-- VIEW 1: FULL-CANVAS CONVERSATION & UNIFIED VOICE DOCK -->
+  <main id="view-voice" class="chat-workspace">
+    <div id="chat-stream" class="chat-stream" aria-live="polite">
+      <div class="chat-column">
+        <section id="empty-state" class="empty-stage">
+          <div class="empty-mark">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M19 11a7 7 0 0 1-14 0M12 18v3M8.5 21h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <h1 id="empty-heading" class="empty-title">¿En qué trabajamos?</h1>
+          <p id="empty-subtitle" class="empty-sub">Toca el micrófono para conversar de forma continua o escribe abajo.</p>
+          <button id="btn-empty-pick-project" type="button" class="chip-btn">Elegir proyecto o chat activo</button>
+        </section>
+
+        <div id="messages-list" class="messages-list"></div>
       </div>
-      <button id="btn-go-voice" type="button" class="btn btn-primary hidden">Ir a Consola de Voz</button>
     </div>
 
-    <div id="ssh-feedback" class="ssh-feedback hidden" role="status"></div>
-
-    <div class="ssh-grid">
-      <article class="ssh-panel ssh-panel-primary">
-        <h3 class="ssh-panel-title">1. Registrar Llave Pública de la Estación</h3>
-        <form id="ssh-key-form" autocomplete="off">
-          <div class="field-group">
-            <label for="ssh-key-label" class="ssh-field-label">Nombre identificador del equipo (opcional)</label>
-            <input id="ssh-key-label" type="text" maxlength="100" class="input-control ssh-input" placeholder="Ej. Estación Principal Linux">
+    <footer class="composer-dock">
+      <div class="composer-inner">
+        <div id="voice-live-bar" class="voice-live-bar hidden">
+          <div class="voice-live-info">
+            <span id="voice-wave" class="wave-dots">
+              <span></span><span></span><span></span>
+            </span>
+            <span id="voice-live-text" class="voice-live-text">Escuchando continuamente...</span>
           </div>
+          <button id="btn-cancel-task" type="button" class="stop-pill hidden">Detener</button>
+        </div>
 
-          <div class="field-group">
-            <label for="ssh-pubkey-input" class="ssh-field-label">Llave pública OpenSSH (<code>ssh-ed25519</code> / <code>ssh-rsa</code> / <code>ecdsa</code>)</label>
-            <textarea
-              id="ssh-pubkey-input"
-              rows="7"
-              class="input-control ssh-textarea"
-              placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... alvoice-workstation-tunnel"
-              required
-            ></textarea>
-          </div>
+        <form id="manual-form" class="composer-pill" autocomplete="off">
+          <textarea
+            id="manual-input"
+            rows="1"
+            class="composer-textarea"
+            placeholder="Mensaje o instrucción..."
+            maxlength="8000"
+            aria-label="Escribe una instrucción"
+          ></textarea>
 
-          <div class="ssh-actions-row">
-            <button id="btn-save-ssh-key" type="submit" class="btn btn-primary">Guardar y Autorizar Llave Pública</button>
+          <button id="btn-send-text" type="submit" class="round-action-btn send-btn hidden" aria-label="Enviar mensaje">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 19V5M12 5l-6 6M12 5l6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+
+          <div class="mic-btn-wrap">
+            <span id="mic-halo" class="mic-halo"></span>
+            <button id="btn-voice-toggle" type="button" class="round-action-btn mic-btn" data-state="idle" aria-label="Activar o pausar voz continua" title="Voz continua">
+              <svg id="icon-mic-default" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" stroke="currentColor" stroke-width="2"/>
+                <path d="M19 11a7 7 0 0 1-14 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <svg id="icon-mic-active" class="hidden" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>
+              </svg>
+            </button>
           </div>
         </form>
-      </article>
+      </div>
+    </footer>
+  </main>
 
-      <article class="ssh-panel">
-        <div class="ssh-panel-head">
-          <h3 class="ssh-panel-title">2. Configuración para la Estación (<code>workstation.env</code>)</h3>
-          <span class="badge badge-project tabular-nums" id="ssh-port-badge">Puerto 2224</span>
-        </div>
-        <p class="ssh-panel-desc">
-          Copia este bloque directamente en <code>~/.config/alvoice/workstation.env</code> dentro de tu equipo local y ajusta únicamente <code>WORKSTATION_REPOSITORIES_ROOT</code> con la carpeta de tus proyectos:
+  <!-- VIEW 2: VISUAL SSH PUBLIC KEY & TUNNEL PAIRING -->
+  <section id="view-ssh" class="subview-screen hidden" aria-label="Configuración visual de llave pública SSH y túnel">
+    <div class="subview-inner">
+      <div class="subview-topbar">
+        <button id="btn-ssh-back" type="button" class="back-pill">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M12.5 15L7.5 10L12.5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>Volver al chat</span>
+        </button>
+        <span class="badge badge-project tabular-nums" id="ssh-port-badge">Puerto 2224</span>
+      </div>
+
+      <div class="subview-intro">
+        <h2 class="subview-title">Vinculación SSH con Estación Local</h2>
+        <p class="subview-desc">
+          Ejecuta <code>bash workstation/setup_workstation.sh</code> en tu equipo Linux y pega abajo tu llave pública (<code>~/.ssh/alvoice_tunnel_ed25519.pub</code>).
         </p>
+      </div>
 
-        <pre id="ssh-env-preview" class="ssh-code-block">Cargando parámetros del servidor...</pre>
+      <div id="ssh-feedback" class="ssh-feedback hidden" role="status"></div>
 
-        <div class="ssh-actions-row">
-          <button id="btn-copy-env" type="button" class="btn btn-primary">Copiar workstation.env</button>
-          <button id="btn-rotate-secret" type="button" class="btn btn-ghost">Regenerar Clave HMAC</button>
+      <div class="ssh-grid">
+        <article class="surface-card">
+          <h3 class="card-title">1. Autorizar llave pública</h3>
+          <form id="ssh-key-form" autocomplete="off">
+            <div class="field-group">
+              <label for="ssh-key-label">Nombre del equipo (opcional)</label>
+              <input id="ssh-key-label" type="text" maxlength="100" class="input-control" placeholder="Ej. Estación Principal">
+            </div>
+            <div class="field-group">
+              <label for="ssh-pubkey-input">Llave pública OpenSSH</label>
+              <textarea
+                id="ssh-pubkey-input"
+                rows="5"
+                class="input-control mono-textarea"
+                placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... alvoice-workstation-tunnel"
+                required
+              ></textarea>
+            </div>
+            <div class="card-actions">
+              <button id="btn-save-ssh-key" type="submit" class="btn btn-primary">Autorizar Llave</button>
+              <button id="btn-go-voice" type="button" class="btn btn-ghost hidden">Ir al Chat</button>
+            </div>
+          </form>
+        </article>
+
+        <article class="surface-card">
+          <h3 class="card-title">2. Archivo <code>workstation.env</code></h3>
+          <p class="card-sub">Copia este bloque en <code>~/.config/alvoice/workstation.env</code> en tu computador local:</p>
+          <pre id="ssh-env-preview" class="code-preview">Cargando parámetros...</pre>
+          <div class="card-actions">
+            <button id="btn-copy-env" type="button" class="btn btn-primary">Copiar configuración</button>
+            <button id="btn-rotate-secret" type="button" class="btn btn-ghost">Rotar clave HMAC</button>
+          </div>
+        </article>
+      </div>
+
+      <article class="surface-card">
+        <div class="card-head-row">
+          <h3 class="card-title">Llaves autorizadas</h3>
+          <span id="ssh-keys-count" class="badge badge-completed tabular-nums">0 activas</span>
         </div>
+        <div id="ssh-keys-list" class="stack-list"></div>
       </article>
     </div>
+  </section>
 
-    <article class="ssh-panel ssh-keys-card">
-      <div class="ssh-panel-head">
-        <div>
-          <h3 class="ssh-panel-title">Estaciones Autorizadas en el Servidor</h3>
-          <p class="ssh-panel-desc">Cada llave registrada queda restringida exclusivamente a reenvío TCP local sin consola interactiva.</p>
+  <!-- VIEW 3: EXECUTION AUDIT & LOGS -->
+  <section id="view-audit" class="subview-screen hidden" aria-label="Historial de ejecuciones">
+    <div class="subview-inner">
+      <div class="subview-topbar">
+        <button id="btn-audit-back" type="button" class="back-pill">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M12.5 15L7.5 10L12.5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>Volver al chat</span>
+        </button>
+        <div class="audit-top-right">
+          <span id="audit-count" class="badge badge-project tabular-nums">0 registros</span>
+          <button id="btn-refresh-logs" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
         </div>
-        <span id="ssh-keys-count" class="badge badge-completed tabular-nums">0 llaves activas</span>
       </div>
-      <div id="ssh-keys-list" class="log-list"></div>
-    </article>
+
+      <div class="subview-intro">
+        <h2 class="subview-title">Historial de Ejecuciones</h2>
+      </div>
+
+      <div class="filter-grid">
+        <input id="filter-search" type="search" class="input-control" placeholder="Buscar instrucción o respuesta...">
+        <select id="filter-project" class="input-control">
+          <option value="">Todos los proyectos</option>
+        </select>
+        <select id="filter-status" class="input-control">
+          <option value="">Todos los estados</option>
+          <option value="COMPLETED">Completados</option>
+          <option value="ERROR">Con error</option>
+          <option value="CANCELLED">Cancelados</option>
+        </select>
+      </div>
+
+      <div id="audit-list" class="stack-list"></div>
+    </div>
   </section>
 
-  <!-- VIEW 3: SEPARATED EXECUTION AUDIT & LOGS -->
-  <section id="view-audit" class="audit-container hidden" aria-label="Registro de auditoría y resultados finales">
-    <div class="audit-header">
-      <div>
-        <h2 class="section-heading">Historial y Auditoría de Ejecuciones</h2>
-        <p class="section-sub">Resultados finales persistidos en PostgreSQL al concluir cada operación.</p>
-      </div>
-      <div class="audit-header-actions">
-        <span id="audit-count" class="badge badge-project tabular-nums">0 registros</span>
-        <button id="btn-refresh-logs" type="button" class="btn btn-ghost btn-compact">Actualizar</button>
-      </div>
-    </div>
-
-    <div class="filter-grid">
-      <input id="filter-search" type="search" class="input-control" placeholder="Buscar por instrucción o resultado...">
-      <select id="filter-project" class="input-control">
-        <option value="">Todos los proyectos</option>
-      </select>
-      <select id="filter-status" class="input-control">
-        <option value="">Todos los estados</option>
-        <option value="COMPLETED">Completados</option>
-        <option value="ERROR">Con error</option>
-        <option value="CANCELLED">Cancelados</option>
-      </select>
-    </div>
-
-    <div id="audit-list" class="log-list"></div>
-  </section>
-
-  <!-- CONTEXT PICKER MODAL (ACTIVE CONVERSATIONS + LOCAL PROJECTS) -->
-  <div id="context-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Selector de conversaciones y proyectos">
-    <div class="sheet-panel">
-      <div class="sheet-header">
-        <h3 class="sheet-title">Conversaciones y Proyectos Locales</h3>
-        <button id="btn-close-modal" type="button" class="btn btn-ghost btn-compact">Cerrar</button>
+  <!-- SLIDE-OVER MENU DRAWER -->
+  <div id="menu-drawer" class="overlay-backdrop hidden" role="dialog" aria-modal="true" aria-label="Menú de opciones">
+    <aside class="menu-sheet">
+      <div class="menu-sheet-head">
+        <div>
+          <div class="menu-brand">{{ app_name }}</div>
+          <div id="tunnel-label" class="menu-status-line tabular-nums">Verificando estación...</div>
+        </div>
+        <button id="btn-close-menu" type="button" class="icon-btn" aria-label="Cerrar menú">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
       </div>
 
-      <div class="sheet-tabs">
-        <button id="sheet-tab-convs" type="button" class="btn btn-primary sheet-tab-btn">Conversaciones Activas</button>
-        <button id="sheet-tab-projs" type="button" class="btn btn-ghost sheet-tab-btn">Proyectos Locales</button>
+      <div class="menu-list">
+        <button id="nav-go-voice" type="button" class="menu-item">
+          <span>Conversación y Voz</span>
+        </button>
+        <button id="nav-go-audit" type="button" class="menu-item">
+          <span>Historial de Ejecuciones (Logs)</span>
+        </button>
+        <button id="nav-go-ssh" type="button" class="menu-item">
+          <span>Túnel y Llave Pública SSH</span>
+        </button>
+        <button id="btn-theme" type="button" class="menu-item">
+          <span id="theme-label">Cambiar tema (Claro / Oscuro)</span>
+        </button>
       </div>
 
-      <input id="sheet-search" type="search" class="input-control" placeholder="Filtrar conversación o carpeta de proyecto...">
+      <div class="menu-footer">
+        <div class="menu-user">Sesión activa: <strong>{{ username }}</strong></div>
+        <button id="btn-logout" type="button" class="btn btn-danger btn-block">Cerrar sesión</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- CONTEXT PICKER BOTTOM SHEET (CONVERSATIONS & PROJECTS) -->
+  <div id="context-modal" class="overlay-backdrop hidden" role="dialog" aria-modal="true" aria-label="Conversaciones y proyectos">
+    <div class="context-sheet">
+      <div class="context-sheet-head">
+        <div class="segmented-tabs">
+          <button id="sheet-tab-convs" type="button" class="seg-btn active">Conversaciones</button>
+          <button id="sheet-tab-projs" type="button" class="seg-btn">Proyectos</button>
+        </div>
+        <button id="btn-close-modal" type="button" class="icon-btn" aria-label="Cerrar selector">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <input id="sheet-search" type="search" class="input-control" placeholder="Buscar conversación o proyecto...">
 
       <div id="sheet-list" class="sheet-list"></div>
     </div>
