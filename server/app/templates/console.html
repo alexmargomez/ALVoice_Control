@@ -5,8 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <meta name="has-ssh-key" content="{{ 'true' if has_ssh_key else 'false' }}">
+  <meta name="theme-color" content="#0D0F14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>{{ app_name }} · Consola de Voz Continua</title>
   <link rel="manifest" href="/static/manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body class="app-body">
@@ -229,6 +234,10 @@
         <button id="nav-go-ssh" type="button" class="menu-item">
           <span>Túnel y Llave Pública SSH</span>
         </button>
+        <button id="nav-install-app" type="button" class="menu-item menu-item-between">
+          <span>Descargar / Instalar App</span>
+          <span id="menu-install-badge" class="badge badge-project">App</span>
+        </button>
         <button id="btn-theme" type="button" class="menu-item">
           <span id="theme-label">Cambiar tema (Claro / Oscuro)</span>
         </button>
@@ -259,6 +268,61 @@
       <input id="sheet-search" type="search" class="input-control" placeholder="Buscar conversación o proyecto...">
 
       <div id="sheet-list" class="sheet-list"></div>
+    </div>
+  </div>
+
+  <!-- INSTALL / DOWNLOAD PWA MODAL -->
+  <div id="install-modal" class="overlay-backdrop hidden" role="dialog" aria-modal="true" aria-label="Instalar aplicación">
+    <div class="install-sheet">
+      <div class="install-head">
+        <div class="install-brand-row">
+          <img src="/static/icons/icon-192.png" alt="ALVoice" class="install-app-icon">
+          <div>
+            <h3 class="install-title">Instalar {{ app_name }}</h3>
+            <p class="install-sub">Aplicación ligera a pantalla completa para celular y PC</p>
+          </div>
+        </div>
+        <button id="btn-close-install" type="button" class="icon-btn" aria-label="Cerrar ventana de instalación">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="install-perks">
+        <div class="perk-chip">
+          <strong>Pantalla completa</strong>
+          <span>Sin barras de direcciones del navegador</span>
+        </div>
+        <div class="perk-chip">
+          <strong>Voz sin cortes</strong>
+          <span>Mantiene la pantalla activa al hablar</span>
+        </div>
+        <div class="perk-chip">
+          <strong>Acceso directo</strong>
+          <span>Ícono nativo en tu inicio o escritorio</span>
+        </div>
+      </div>
+
+      <div id="install-already-box" class="install-status-ok hidden">
+        Aplicación instalada y activa a pantalla completa en este dispositivo.
+      </div>
+
+      <div id="install-action-area" class="install-actions-stack">
+        <button id="btn-trigger-pwa-install" type="button" class="btn btn-primary btn-block hidden">
+          Instalar Aplicación Ahora
+        </button>
+
+        <div id="install-manual-steps" class="install-steps-box">
+          <div class="install-steps-title">Cómo instalar desde tu navegador</div>
+          <ol class="install-steps-list">
+            <li>En <strong>Android / PC (Chrome o Edge)</strong> toca el menú <strong>⋮</strong> y elige <strong>Instalar aplicación</strong>.</li>
+            <li>En <strong>iPhone / iPad (Safari)</strong> toca <strong>Compartir</strong> abajo y selecciona <strong>Agregar a pantalla de inicio</strong>.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div id="install-feedback" class="ssh-feedback ssh-feedback-ok hidden"></div>
     </div>
   </div>
 

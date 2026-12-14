@@ -182,6 +182,17 @@ def test_visual_ssh_key_tab_file_sync_mfa_websocket_and_audit_logging(monkeypatc
         assert home_initial.status_code == 200
         assert 'name="has-ssh-key" content="false"' in home_initial.text
         assert 'id="ssh-pubkey-input"' in home_initial.text
+        assert 'id="nav-install-app"' in home_initial.text
+
+        # PWA Service Worker, Manifest, and App Icons are served properly for native 1-tap install
+        sw_resp = client.get("/sw.js")
+        assert sw_resp.status_code == 200
+        assert sw_resp.headers["service-worker-allowed"] == "/"
+        manifest_resp = client.get("/static/manifest.json")
+        assert manifest_resp.status_code == 200
+        assert len(manifest_resp.json()["icons"]) >= 2
+        icon_resp = client.get("/static/icons/icon-192.png")
+        assert icon_resp.status_code == 200
 
         # Inspect visual SSH configuration & auto-generated HMAC bridge secret
         cfg_resp = client.get("/api/workspace/ssh-config")
