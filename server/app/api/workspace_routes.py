@@ -28,6 +28,11 @@ class CreateConversationInput(BaseModel):
     model: str = Field(default="gemini-4-neon-medium", max_length=64)
 
 
+class UpdateConversationAnnotationsInput(BaseModel):
+    starred: bool | None = None
+    pinned: bool | None = None
+
+
 class RegisterSshKeyInput(BaseModel):
     public_key: str = Field(min_length=20, max_length=4096)
     label: str = Field(default="", max_length=100)
@@ -194,6 +199,24 @@ async def create_conversation(payload: CreateConversationInput, _: User = Depend
 async def cancel_conversation(conversation_id: str, _: User = Depends(get_current_user)):
     try:
         return await bridge_client.cancel_conversation(conversation_id)
+    except BridgeUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+@router.post("/conversations/{conversation_id}/annotations")
+async def update_conversation_annotations(
+    conversation_id: str,
+    payload: UpdateConversationAnnotationsInput,
+    _: User = Depends(get_current_user),
+):
+    if payload.starred is None and payload.pinned is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Indica al menos una anotación.")
+    try:
+        return await bridge_client.update_conversation_annotations(
+            conversation_id=conversation_id,
+            starred=payload.starred,
+            pinned=payload.pinned,
+        )
     except BridgeUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 

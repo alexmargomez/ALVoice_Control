@@ -94,6 +94,20 @@ class WorkstationBridgeClient:
         safe_id = urllib.parse.quote(conversation_id, safe="")
         return await self._request("POST", f"/v1/conversations/{safe_id}/cancel", {})
 
+    async def update_conversation_annotations(
+        self,
+        conversation_id: str,
+        starred: bool | None = None,
+        pinned: bool | None = None,
+    ) -> dict[str, Any]:
+        safe_id = urllib.parse.quote(conversation_id, safe="")
+        body: dict[str, Any] = {}
+        if starred is not None:
+            body["starred"] = starred
+        if pinned is not None:
+            body["pinned"] = pinned
+        return await self._request("POST", f"/v1/conversations/{safe_id}/annotations", body)
+
     async def inspect_file(self, path: str, start_line: int = 0, end_line: int = 0) -> dict[str, Any]:
         qs = urllib.parse.urlencode(
             {
