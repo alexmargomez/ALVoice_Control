@@ -1,4 +1,4 @@
-const CACHE_NAME = "alvoice-static-v10";
+const CACHE_NAME = "alvoice-static-v11";
 const STATIC_SHELL = [
   "/static/manifest.json",
   "/static/icons/icon-192.png",
@@ -41,7 +41,7 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname.startsWith("/static/")) {
     event.respondWith(
-      fetch(request)
+      fetch(new Request(request, { cache: "no-cache" }))
         .then((fresh) => {
           if (fresh && fresh.ok) {
             const copy = fresh.clone();
