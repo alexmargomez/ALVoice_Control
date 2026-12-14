@@ -178,19 +178,42 @@ async def ensure_project_id_for_folder(folder_name: str) -> tuple[str, str]:
     return project_id, target_dir.name
 
 
+def _clean_user_text(raw_text: str) -> str:
+    text = (raw_text or "").strip()
+    if not text or text.startswith("<SYSTEM_MESSAGE>"):
+        return ""
+    return text
+
+
 def extract_trajectory_summary(traj_payload: dict[str, Any]) -> dict[str, Any]:
     steps = traj_payload.get("trajectory", {}).get("steps", [])
     final_response = ""
     active_step = ""
     files_touched: set[str] = set()
+    messages: list[dict[str, str]] = []
+    pending_assistant = ""
 
     for step in steps:
         stype = step.get("type", "")
-        if stype == "CORTEX_STEP_TYPE_PLANNER_RESPONSE":
+        if stype == "CORTEX_STEP_TYPE_USER_INPUT":
+            ui = step.get("userInput", {}) or {}
+            raw_user = ui.get("userResponse") or ""
+            if not raw_user:
+                items = ui.get("items") or []
+                if items and isinstance(items[0], dict):
+                    raw_user = items[0].get("text") or ""
+            clean_user = _clean_user_text(raw_user)
+            if clean_user:
+                if pending_assistant:
+                    messages.append({"role": "assistant", "text": pending_assistant})
+                    pending_assistant = ""
+                messages.append({"role": "user", "text": clean_user})
+        elif stype == "CORTEX_STEP_TYPE_PLANNER_RESPONSE":
             pr = step.get("plannerResponse", {})
             text = (pr.get("modifiedResponse") or pr.get("response") or "").strip()
             if text:
                 final_response = text
+                pending_assistant = text
             for tc in pr.get("toolCalls", []) or []:
                 tname = tc.get("name") or tc.get("toolName") or ""
                 if tname:
@@ -207,11 +230,15 @@ def extract_trajectory_summary(traj_payload: dict[str, Any]) -> dict[str, Any]:
                         if isinstance(val, str) and val.strip():
                             files_touched.add(val.strip())
 
+    if pending_assistant:
+        messages.append({"role": "assistant", "text": pending_assistant})
+
     return {
         "step_count": len(steps),
         "last_tool": active_step,
         "final_result": final_response,
         "files_affected": sorted(files_touched),
+        "messages": messages[-30:],
     }
 
 

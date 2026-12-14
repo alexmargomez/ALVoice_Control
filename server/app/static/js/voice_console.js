@@ -2,35 +2,57 @@
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
   const initialHasSshKey = document.querySelector('meta[name="has-ssh-key"]')?.content === "true";
 
-  // Topbar & Navigation
-  const tabVoice = document.getElementById("tab-voice");
-  const tabSsh = document.getElementById("tab-ssh");
-  const tabAudit = document.getElementById("tab-audit");
+  // Header & Slide-Over Menu
+  const btnOpenContext = document.getElementById("btn-open-context");
+  const activeContextTitle = document.getElementById("active-context-title");
+  const tunnelDot = document.getElementById("tunnel-dot");
+  const tunnelLabel = document.getElementById("tunnel-label");
+  const btnNewChat = document.getElementById("btn-new-chat");
+  const btnOpenMenu = document.getElementById("btn-open-menu");
+  const btnCloseMenu = document.getElementById("btn-close-menu");
+  const menuDrawer = document.getElementById("menu-drawer");
+  const sshAlertDot = document.getElementById("ssh-alert-dot");
+  const navGoVoice = document.getElementById("nav-go-voice");
+  const navGoAudit = document.getElementById("nav-go-audit");
+  const navGoSsh = document.getElementById("nav-go-ssh");
+  const btnTheme = document.getElementById("btn-theme");
+  const themeLabel = document.getElementById("theme-label");
+  const btnLogout = document.getElementById("btn-logout");
+
+  // Main Views
   const viewVoice = document.getElementById("view-voice");
   const viewSsh = document.getElementById("view-ssh");
   const viewAudit = document.getElementById("view-audit");
-  const btnTheme = document.getElementById("btn-theme");
-  const btnLogout = document.getElementById("btn-logout");
-  const tunnelDot = document.getElementById("tunnel-dot");
-  const tunnelLabel = document.getElementById("tunnel-label");
+  const btnSshBack = document.getElementById("btn-ssh-back");
+  const btnAuditBack = document.getElementById("btn-audit-back");
 
-  // Voice Console Elements
-  const btnOrb = document.getElementById("btn-orb");
-  const orbCaption = document.getElementById("orb-caption");
-  const orbRingInner = document.getElementById("orb-ring-inner");
-  const orbRingOuter = document.getElementById("orb-ring-outer");
-  const voiceHeading = document.getElementById("voice-heading");
-  const voiceSubtitle = document.getElementById("voice-subtitle");
-  const liveCardLabel = document.getElementById("live-card-label");
-  const liveCardBody = document.getElementById("live-card-body");
-  const btnToggleMic = document.getElementById("btn-toggle-mic");
+  // Conversation Stream & Unified Composer
+  const chatStream = document.getElementById("chat-stream");
+  const emptyState = document.getElementById("empty-state");
+  const emptyHeading = document.getElementById("empty-heading");
+  const emptySubtitle = document.getElementById("empty-subtitle");
+  const btnEmptyPickProject = document.getElementById("btn-empty-pick-project");
+  const messagesList = document.getElementById("messages-list");
+  const voiceLiveBar = document.getElementById("voice-live-bar");
+  const voiceLiveText = document.getElementById("voice-live-text");
   const btnCancelTask = document.getElementById("btn-cancel-task");
-  const btnNewChat = document.getElementById("btn-new-chat");
-  const btnToggleKeyboard = document.getElementById("btn-toggle-keyboard");
   const manualForm = document.getElementById("manual-form");
   const manualInput = document.getElementById("manual-input");
+  const btnSendText = document.getElementById("btn-send-text");
+  const btnVoiceToggle = document.getElementById("btn-voice-toggle");
+  const micHalo = document.getElementById("mic-halo");
+  const iconMicDefault = document.getElementById("icon-mic-default");
+  const iconMicActive = document.getElementById("icon-mic-active");
 
-  // SSH Visual Pairing Elements
+  // Context Bottom Sheet
+  const contextModal = document.getElementById("context-modal");
+  const btnCloseModal = document.getElementById("btn-close-modal");
+  const sheetTabConvs = document.getElementById("sheet-tab-convs");
+  const sheetTabProjs = document.getElementById("sheet-tab-projs");
+  const sheetSearch = document.getElementById("sheet-search");
+  const sheetList = document.getElementById("sheet-list");
+
+  // SSH Subview Elements
   const sshKeyForm = document.getElementById("ssh-key-form");
   const sshKeyLabel = document.getElementById("ssh-key-label");
   const sshPubkeyInput = document.getElementById("ssh-pubkey-input");
@@ -44,18 +66,7 @@
   const sshKeysList = document.getElementById("ssh-keys-list");
   const btnGoVoice = document.getElementById("btn-go-voice");
 
-  // Active Context Bar & Modal
-  const btnOpenContext = document.getElementById("btn-open-context");
-  const activeContextKind = document.getElementById("active-context-kind");
-  const activeContextTitle = document.getElementById("active-context-title");
-  const contextModal = document.getElementById("context-modal");
-  const btnCloseModal = document.getElementById("btn-close-modal");
-  const sheetTabConvs = document.getElementById("sheet-tab-convs");
-  const sheetTabProjs = document.getElementById("sheet-tab-projs");
-  const sheetSearch = document.getElementById("sheet-search");
-  const sheetList = document.getElementById("sheet-list");
-
-  // Audit Elements
+  // Audit Subview Elements
   const filterSearch = document.getElementById("filter-search");
   const filterProject = document.getElementById("filter-project");
   const filterStatus = document.getElementById("filter-status");
@@ -63,7 +74,7 @@
   const auditList = document.getElementById("audit-list");
   const auditCount = document.getElementById("audit-count");
 
-  // Application State
+  // State
   let ws = null;
   let continuousMode = false;
   let isWorking = false;
@@ -75,8 +86,9 @@
   let cachedConversations = [];
   let cachedProjects = [];
   let latestSshConfig = null;
+  let workingRowEl = null;
 
-  // Speech & WebAudio State
+  // Speech & WebAudio
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   let recognition = null;
   let audioCtx = null;
@@ -84,23 +96,31 @@
   let micStream = null;
   let rafId = null;
 
-  const savedTheme = localStorage.getItem("alvoice_theme") || "dark";
-  document.documentElement.setAttribute("data-theme", savedTheme);
+  // Theme Setup
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("alvoice_theme", theme);
+    if (themeLabel) {
+      themeLabel.textContent = theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro";
+    }
+  }
+  applyTheme(localStorage.getItem("alvoice_theme") || "dark");
 
   btnTheme.addEventListener("click", () => {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    localStorage.setItem("alvoice_theme", next);
+    applyTheme(next);
   });
 
+  // View & Drawer Navigation
+  function closeDrawer() {
+    menuDrawer.classList.add("hidden");
+  }
+
   function switchMainView(target) {
+    closeDrawer();
     viewVoice.classList.toggle("hidden", target !== "voice");
     viewSsh.classList.toggle("hidden", target !== "ssh");
     viewAudit.classList.toggle("hidden", target !== "audit");
-
-    tabVoice.classList.toggle("active", target === "voice");
-    tabSsh.classList.toggle("active", target === "ssh");
-    tabAudit.classList.toggle("active", target === "audit");
 
     if (target === "audit") {
       loadAuditLogs();
@@ -109,9 +129,17 @@
     }
   }
 
-  tabVoice.addEventListener("click", () => switchMainView("voice"));
-  tabSsh.addEventListener("click", () => switchMainView("ssh"));
-  tabAudit.addEventListener("click", () => switchMainView("audit"));
+  btnOpenMenu.addEventListener("click", () => menuDrawer.classList.remove("hidden"));
+  btnCloseMenu.addEventListener("click", closeDrawer);
+  menuDrawer.addEventListener("click", (ev) => {
+    if (ev.target === menuDrawer) closeDrawer();
+  });
+
+  navGoVoice.addEventListener("click", () => switchMainView("voice"));
+  navGoAudit.addEventListener("click", () => switchMainView("audit"));
+  navGoSsh.addEventListener("click", () => switchMainView("ssh"));
+  btnSshBack.addEventListener("click", () => switchMainView("voice"));
+  btnAuditBack.addEventListener("click", () => switchMainView("voice"));
   btnGoVoice.addEventListener("click", () => switchMainView("voice"));
 
   btnLogout.addEventListener("click", async () => {
@@ -123,206 +151,320 @@
     window.location.replace("/login");
   });
 
-  function showSshFeedback(message, isError = false) {
-    sshFeedback.textContent = message;
-    sshFeedback.className = isError ? "ssh-feedback ssh-feedback-error" : "ssh-feedback ssh-feedback-ok";
-    sshFeedback.classList.remove("hidden");
-  }
-
-  function buildWorkstationEnvBlock(cfg) {
-    return [
-      "WORKSTATION_BIND_HOST=127.0.0.1",
-      "WORKSTATION_BIND_PORT=19443",
-      `BRIDGE_SHARED_SECRET=${cfg.bridge_shared_secret}`,
-      "WORKSTATION_DAEMON_DIR=~/.gemini/antigravity/daemon",
-      "WORKSTATION_PROJECTS_META_DIR=~/.gemini/config/projects",
-      "WORKSTATION_REPOSITORIES_ROOT=/srv/projects",
-      `REMOTE_SSH_HOST=${cfg.ssh_host}`,
-      `REMOTE_SSH_PORT=${cfg.ssh_port}`,
-      `REMOTE_SSH_USER=${cfg.ssh_user}`,
-    ].join("\n");
-  }
-
-  async function loadSshConfiguration() {
-    try {
-      const resp = await fetch("/api/workspace/ssh-config");
-      if (resp.status === 401) {
-        window.location.replace("/login");
-        return;
-      }
-      if (!resp.ok) return;
-      const data = await resp.json();
-      latestSshConfig = data;
-      sshPortBadge.textContent = `Puerto ${data.ssh_port}`;
-      sshEnvPreview.textContent = buildWorkstationEnvBlock(data);
-
-      const keys = data.keys || [];
-      sshKeysCount.textContent = `${keys.length} ${keys.length === 1 ? "llave activa" : "llaves activas"}`;
-      btnGoVoice.classList.toggle("hidden", keys.length === 0);
-      tabSsh.classList.toggle("nav-tab-alert", keys.length === 0);
-
-      sshKeysList.innerHTML = "";
-      if (!keys.length) {
-        const empty = document.createElement("div");
-        empty.className = "log-card";
-        empty.textContent = "Aún no hay ninguna llave pública registrada. Pega tu llave arriba para habilitar el túnel inverso.";
-        sshKeysList.appendChild(empty);
-        return;
-      }
-
-      keys.forEach((k) => {
-        const row = document.createElement("div");
-        row.className = "ssh-key-item";
-
-        const info = document.createElement("div");
-        info.className = "ssh-key-meta";
-
-        const titleRow = document.createElement("div");
-        titleRow.className = "ssh-key-title-row";
-
-        const nameEl = document.createElement("strong");
-        nameEl.textContent = k.label;
-        const typeBadge = document.createElement("span");
-        typeBadge.className = "badge badge-project";
-        typeBadge.textContent = k.key_type;
-
-        titleRow.appendChild(nameEl);
-        titleRow.appendChild(typeBadge);
-
-        const fpEl = document.createElement("div");
-        fpEl.className = "ssh-key-fp tabular-nums";
-        fpEl.textContent = `${k.fingerprint} · ${k.key_preview}`;
-
-        const subEl = document.createElement("div");
-        subEl.className = "ssh-key-sub";
-        const dt = k.created_at ? new Date(k.created_at).toLocaleString() : "";
-        subEl.textContent = `Autorizada por ${k.created_by}${dt ? " · " + dt : ""}`;
-
-        info.appendChild(titleRow);
-        info.appendChild(fpEl);
-        info.appendChild(subEl);
-
-        const revokeBtn = document.createElement("button");
-        revokeBtn.type = "button";
-        revokeBtn.className = "btn btn-danger btn-compact";
-        revokeBtn.textContent = "Revocar";
-        revokeBtn.addEventListener("click", async () => {
-          const delResp = await fetch(`/api/workspace/ssh-keys/${encodeURIComponent(k.id)}`, {
-            method: "DELETE",
-            headers: { "X-CSRF-Token": csrfToken },
-          });
-          if (delResp.ok) {
-            showSshFeedback(`Llave "${k.label}" revocada del servidor.`);
-            await loadSshConfiguration();
-            refreshWorkstationStatus();
-          }
-        });
-
-        row.appendChild(info);
-        row.appendChild(revokeBtn);
-        sshKeysList.appendChild(row);
-      });
-    } catch {
-      showSshFeedback("No fue posible consultar la configuración SSH del servidor.", true);
-    }
-  }
-
-  sshKeyForm.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const publicKey = sshPubkeyInput.value.trim();
-    const label = sshKeyLabel.value.trim();
-    if (!publicKey) return;
-
-    btnSaveSshKey.disabled = true;
-    try {
-      const resp = await fetch("/api/workspace/ssh-keys", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken,
-        },
-        body: JSON.stringify({ public_key: publicKey, label }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        showSshFeedback(data.detail || "La llave pública no tiene un formato OpenSSH válido.", true);
-        return;
-      }
-      sshPubkeyInput.value = "";
-      sshKeyLabel.value = "";
-      showSshFeedback(
-        `Llave pública autorizada e instalada automáticamente (${data.key.fingerprint}). Ya puedes iniciar el servicio alvoice-tunnel en tu estación local.`
-      );
-      await loadSshConfiguration();
-      refreshWorkstationStatus();
-    } catch {
-      showSshFeedback("Error de red al guardar la llave pública.", true);
-    } finally {
-      btnSaveSshKey.disabled = false;
-    }
-  });
-
-  btnCopyEnv.addEventListener("click", async () => {
-    if (!latestSshConfig) return;
-    try {
-      await navigator.clipboard.writeText(buildWorkstationEnvBlock(latestSshConfig));
-      showSshFeedback("Bloque workstation.env copiado al portapapeles.");
-    } catch {
-      showSshFeedback("Selecciona y copia manualmente el bloque workstation.env.", true);
-    }
-  });
-
-  btnRotateSecret.addEventListener("click", async () => {
-    btnRotateSecret.disabled = true;
-    try {
-      const resp = await fetch("/api/workspace/rotate-bridge-secret", {
-        method: "POST",
-        headers: { "X-CSRF-Token": csrfToken },
-      });
-      if (resp.ok) {
-        await loadSshConfiguration();
-        showSshFeedback("Nueva clave compartida HMAC generada. Actualiza workstation.env en tu estación local.");
-      }
-    } finally {
-      btnRotateSecret.disabled = false;
-    }
-  });
-
-  function updateContextBanner() {
+  function updateContextPill() {
     if (activeConversationId) {
-      activeContextKind.textContent = activeProjectFolder
-        ? `Conversación Activa · ${activeProjectFolder}`
-        : "Conversación Activa";
-      activeContextTitle.textContent = activeConversationTitle || activeConversationId;
+      const label = activeConversationTitle || "Conversación activa";
+      activeContextTitle.textContent = activeProjectFolder ? `${activeProjectFolder} · ${label}` : label;
     } else if (activeProjectFolder) {
-      activeContextKind.textContent = "Nuevo Chat en Proyecto Local";
       activeContextTitle.textContent = activeProjectFolder;
+      emptyHeading.textContent = activeProjectFolder;
+      emptySubtitle.textContent = "Habla o escribe para iniciar una tarea en este proyecto.";
     } else {
-      activeContextKind.textContent = "Conversación Nueva";
-      activeContextTitle.textContent = "Toca para elegir chat existente o proyecto local";
+      activeContextTitle.textContent = "Nueva conversación";
+      emptyHeading.textContent = "¿En qué trabajamos?";
+      emptySubtitle.textContent = "Toca el micrófono para conversar de forma continua o escribe abajo.";
     }
   }
 
-  function setOrbVisualState(state, heading, subtitle) {
-    btnOrb.setAttribute("data-state", state);
-    if (state === "listening") {
-      orbCaption.textContent = "ESCUCHANDO";
-      btnToggleMic.textContent = "Silenciar Micrófono";
-    } else if (state === "working") {
-      orbCaption.textContent = "EJECUTANDO";
-    } else if (state === "speaking") {
-      orbCaption.textContent = "RESPONDIENDO";
-    } else {
-      orbCaption.textContent = "INICIAR VOZ";
-      btnToggleMic.textContent = "Activar Escucha Continua";
-      orbRingInner.style.setProperty("--orb-scale", "1");
-      orbRingOuter.style.setProperty("--orb-scale", "1");
+  // Safe DOM Markdown Renderer (Headings, Lists, Bold, Inline Code, Fenced Code Blocks)
+  function appendInlineMarkdown(parent, text) {
+    const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+    let lastIdx = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match.index > lastIdx) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+      }
+      const token = match[0];
+      if (token.startsWith("**") && token.endsWith("**")) {
+        const strong = document.createElement("strong");
+        strong.textContent = token.slice(2, -2);
+        parent.appendChild(strong);
+      } else if (token.startsWith("`") && token.endsWith("`")) {
+        const code = document.createElement("code");
+        code.textContent = token.slice(1, -1);
+        parent.appendChild(code);
+      }
+      lastIdx = tokenRe.lastIndex;
     }
-    if (heading) voiceHeading.textContent = heading;
-    if (subtitle !== undefined) voiceSubtitle.textContent = subtitle;
+    if (lastIdx < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
   }
 
-  // WebSocket Connection
+  function renderProseBlocks(container, blockText) {
+    const lines = blockText.split("\n");
+    let listEl = null;
+    let listKind = "";
+    let paraLines = [];
+
+    const flushPara = () => {
+      if (!paraLines.length) return;
+      const p = document.createElement("p");
+      appendInlineMarkdown(p, paraLines.join(" "));
+      container.appendChild(p);
+      paraLines = [];
+    };
+
+    const flushList = () => {
+      if (listEl) {
+        container.appendChild(listEl);
+        listEl = null;
+        listKind = "";
+      }
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        flushPara();
+        flushList();
+        continue;
+      }
+
+      const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+      if (headingMatch) {
+        flushPara();
+        flushList();
+        const level = Math.min(4, Math.max(2, headingMatch[1].length));
+        const h = document.createElement(`h${level}`);
+        appendInlineMarkdown(h, headingMatch[2]);
+        container.appendChild(h);
+        continue;
+      }
+
+      const ulMatch = /^[-*]\s+(.+)$/.exec(trimmed);
+      if (ulMatch) {
+        flushPara();
+        if (listKind !== "ul") {
+          flushList();
+          listEl = document.createElement("ul");
+          listKind = "ul";
+        }
+        const li = document.createElement("li");
+        appendInlineMarkdown(li, ulMatch[1]);
+        listEl.appendChild(li);
+        continue;
+      }
+
+      const olMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
+      if (olMatch) {
+        flushPara();
+        if (listKind !== "ol") {
+          flushList();
+          listEl = document.createElement("ol");
+          listKind = "ol";
+        }
+        const li = document.createElement("li");
+        appendInlineMarkdown(li, olMatch[1]);
+        listEl.appendChild(li);
+        continue;
+      }
+
+      flushList();
+      paraLines.push(trimmed);
+    }
+    flushPara();
+    flushList();
+  }
+
+  function renderMarkdownInto(container, rawMarkdown) {
+    container.innerHTML = "";
+    const text = (rawMarkdown || "").trim();
+    if (!text) return;
+
+    const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
+    let lastIdx = 0;
+    let match;
+
+    while ((match = fenceRe.exec(text)) !== null) {
+      if (match.index > lastIdx) {
+        renderProseBlocks(container, text.slice(lastIdx, match.index));
+      }
+      const lang = match[1] || "código";
+      const codeBody = match[2].replace(/\n$/, "");
+
+      const wrap = document.createElement("div");
+      wrap.className = "code-block-wrap";
+
+      const head = document.createElement("div");
+      head.className = "code-block-head";
+      const langSpan = document.createElement("span");
+      langSpan.textContent = lang;
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "code-copy-btn";
+      copyBtn.textContent = "Copiar";
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(codeBody);
+          copyBtn.textContent = "Copiado";
+          setTimeout(() => { copyBtn.textContent = "Copiar"; }, 1500);
+        } catch {}
+      });
+      head.appendChild(langSpan);
+      head.appendChild(copyBtn);
+
+      const pre = document.createElement("pre");
+      const codeEl = document.createElement("code");
+      codeEl.textContent = codeBody;
+      pre.appendChild(codeEl);
+
+      wrap.appendChild(head);
+      wrap.appendChild(pre);
+      container.appendChild(wrap);
+
+      lastIdx = fenceRe.lastIndex;
+    }
+
+    if (lastIdx < text.length) {
+      renderProseBlocks(container, text.slice(lastIdx));
+    }
+  }
+
+  function scrollChatToBottom() {
+    requestAnimationFrame(() => {
+      chatStream.scrollTop = chatStream.scrollHeight;
+    });
+  }
+
+  function syncEmptyStateVisibility() {
+    const hasMessages = messagesList.children.length > 0;
+    emptyState.classList.toggle("hidden", hasMessages);
+  }
+
+  function appendUserTurn(text) {
+    const row = document.createElement("div");
+    row.className = "msg-row msg-row-user";
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble-user";
+    bubble.textContent = text;
+    row.appendChild(bubble);
+    messagesList.appendChild(row);
+    syncEmptyStateVisibility();
+    scrollChatToBottom();
+  }
+
+  function showWorkingTurn(statusText) {
+    if (!workingRowEl) {
+      workingRowEl = document.createElement("div");
+      workingRowEl.className = "msg-row msg-row-assistant";
+      const badge = document.createElement("div");
+      badge.className = "msg-status-inline";
+      const dot = document.createElement("span");
+      dot.className = "pulse-dot";
+      const label = document.createElement("span");
+      label.className = "working-label";
+      badge.appendChild(dot);
+      badge.appendChild(label);
+      workingRowEl.appendChild(badge);
+      messagesList.appendChild(workingRowEl);
+      syncEmptyStateVisibility();
+    }
+    const lbl = workingRowEl.querySelector(".working-label");
+    if (lbl) lbl.textContent = statusText;
+    scrollChatToBottom();
+  }
+
+  function clearWorkingTurn() {
+    if (workingRowEl && workingRowEl.parentNode) {
+      workingRowEl.parentNode.removeChild(workingRowEl);
+    }
+    workingRowEl = null;
+  }
+
+  function appendAssistantTurn(markdownText, filesAffected = []) {
+    clearWorkingTurn();
+    const clean = (markdownText || "").trim();
+    if (!clean && (!filesAffected || !filesAffected.length)) return;
+
+    const row = document.createElement("div");
+    row.className = "msg-row msg-row-assistant";
+
+    const prose = document.createElement("div");
+    prose.className = "msg-prose";
+    renderMarkdownInto(prose, clean || "Operación completada.");
+    row.appendChild(prose);
+
+    if (filesAffected && filesAffected.length) {
+      const filesRow = document.createElement("div");
+      filesRow.className = "msg-files-row";
+      filesAffected.slice(0, 8).forEach((fp) => {
+        const chip = document.createElement("span");
+        chip.className = "file-chip";
+        const parts = String(fp).split("/");
+        chip.textContent = parts[parts.length - 1] || fp;
+        chip.title = fp;
+        filesRow.appendChild(chip);
+      });
+      row.appendChild(filesRow);
+    }
+
+    messagesList.appendChild(row);
+    syncEmptyStateVisibility();
+    scrollChatToBottom();
+  }
+
+  function renderFullConversationHistory(messages, fallbackText = "") {
+    clearWorkingTurn();
+    messagesList.innerHTML = "";
+    if (Array.isArray(messages) && messages.length > 0) {
+      messages.forEach((m) => {
+        if (m.role === "user") {
+          appendUserTurn(m.text);
+        } else {
+          appendAssistantTurn(m.text);
+        }
+      });
+    } else if (fallbackText) {
+      appendAssistantTurn(fallbackText);
+    }
+    syncEmptyStateVisibility();
+    scrollChatToBottom();
+  }
+
+  // Unified Voice Visual State
+  function setVoiceUiState(state, liveMessage) {
+    btnVoiceToggle.setAttribute("data-state", state);
+    const activeVisual = state === "listening" || state === "working" || state === "speaking";
+    iconMicDefault.classList.toggle("hidden", activeVisual);
+    iconMicActive.classList.toggle("hidden", !activeVisual);
+
+    if (state === "idle" && !isWorking) {
+      voiceLiveBar.classList.add("hidden");
+      micHalo.style.setProperty("--mic-scale", "1");
+    } else {
+      voiceLiveBar.classList.remove("hidden");
+      if (liveMessage) voiceLiveText.textContent = liveMessage;
+    }
+  }
+
+  // Auto-expanding Textarea & Send Button Visibility
+  function syncComposerHeight() {
+    manualInput.style.height = "auto";
+    manualInput.style.height = `${Math.min(manualInput.scrollHeight, 132)}px`;
+    const hasText = manualInput.value.trim().length > 0;
+    btnSendText.classList.toggle("hidden", !hasText);
+  }
+
+  manualInput.addEventListener("input", syncComposerHeight);
+  manualInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && window.innerWidth >= 768) {
+      ev.preventDefault();
+      manualForm.requestSubmit();
+    }
+  });
+
+  manualForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const val = manualInput.value.trim();
+    if (!val) return;
+    manualInput.value = "";
+    syncComposerHeight();
+    dispatchPrompt(val);
+  });
+
+  // WebSocket Lifecycle
   function connectWebSocket() {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     ws = new WebSocket(`${proto}//${window.location.host}/ws/voice`);
@@ -347,19 +489,16 @@
       btnCancelTask.classList.remove("hidden");
       activeConversationId = msg.conversation_id || activeConversationId;
       activeProjectFolder = msg.project_folder || activeProjectFolder;
-      updateContextBanner();
-      setOrbVisualState("working", "Ejecutando en estación local...", `Instrucción: "${msg.prompt}"`);
-      liveCardLabel.textContent = "En Ejecución";
-      liveCardBody.textContent = `Procesando solicitud en ${activeProjectFolder || "la estación"}...`;
+      updateContextPill();
+      showWorkingTurn("Procesando en estación local...");
+      setVoiceUiState("working", "Ejecutando en estación local...");
       return;
     }
 
     if (msg.type === "execution_progress") {
-      setOrbVisualState(
-        "working",
-        "Trabajando en el código...",
-        `Herramienta activa: ${msg.last_tool} (paso ${msg.step_count})`
-      );
+      const stepDesc = `Ejecutando ${msg.last_tool || "acción"} (paso ${msg.step_count})...`;
+      showWorkingTurn(stepDesc);
+      setVoiceUiState("working", stepDesc);
       return;
     }
 
@@ -369,29 +508,38 @@
       activeConversationId = msg.conversation_id || activeConversationId;
       activeConversationTitle = msg.conversation_title || activeConversationTitle;
       activeProjectFolder = msg.project_folder || activeProjectFolder;
-      updateContextBanner();
+      updateContextPill();
 
-      liveCardLabel.textContent = "Resultado Final (Guardado en Logs)";
-      liveCardBody.textContent = msg.final_result || "";
-      speakResponse(msg.spoken_summary || "Tarea completada.");
+      appendAssistantTurn(msg.final_result || "Tarea completada.", msg.files_affected || []);
+      if (continuousMode) {
+        speakResponse(msg.spoken_summary || "Listo.");
+      } else {
+        setVoiceUiState("idle");
+      }
       return;
     }
 
     if (msg.type === "execution_cancelled") {
       isWorking = false;
       btnCancelTask.classList.add("hidden");
-      liveCardLabel.textContent = "Ejecución Detenida";
-      liveCardBody.textContent = "La operación fue cancelada y registrada en auditoría.";
-      speakResponse("Ejecución cancelada.");
+      appendAssistantTurn("*Ejecución detenida.*");
+      if (continuousMode) {
+        speakResponse("Detenido.");
+      } else {
+        setVoiceUiState("idle");
+      }
       return;
     }
 
     if (msg.type === "execution_error") {
       isWorking = false;
       btnCancelTask.classList.add("hidden");
-      liveCardLabel.textContent = "Error de Conexión / Ejecución";
-      liveCardBody.textContent = msg.error || "No se pudo completar la acción.";
-      speakResponse("Ocurrió un inconveniente al comunicar con la estación local.");
+      appendAssistantTurn(`**No se pudo completar la operación:** ${msg.error || "Error de comunicación."}`);
+      if (continuousMode) {
+        speakResponse("Ocurrió un inconveniente al comunicar con la estación.");
+      } else {
+        setVoiceUiState("idle");
+      }
     }
   }
 
@@ -406,8 +554,7 @@
     }
 
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      liveCardLabel.textContent = "Reconectando canal...";
-      liveCardBody.textContent = "Espera un segundo mientras se restablece el WebSocket.";
+      showWorkingTurn("Reconectando con el servidor...");
       return;
     }
 
@@ -415,6 +562,10 @@
       window.speechSynthesis.cancel();
     }
     isSpeaking = false;
+
+    switchMainView("voice");
+    appendUserTurn(clean);
+    showWorkingTurn("Enviando a la estación...");
 
     ws.send(
       JSON.stringify({
@@ -437,29 +588,14 @@
   btnNewChat.addEventListener("click", () => {
     activeConversationId = "";
     activeConversationTitle = "";
-    updateContextBanner();
-    liveCardLabel.textContent = "Nuevo Chat Preparado";
-    liveCardBody.textContent = activeProjectFolder
-      ? `Listo para crear una nueva conversación en ${activeProjectFolder}.`
-      : "Habla para iniciar una conversación nueva.";
+    clearWorkingTurn();
+    messagesList.innerHTML = "";
+    syncEmptyStateVisibility();
+    updateContextPill();
+    switchMainView("voice");
   });
 
-  btnToggleKeyboard.addEventListener("click", () => {
-    manualForm.classList.toggle("hidden");
-    if (!manualForm.classList.contains("hidden")) {
-      manualInput.focus();
-    }
-  });
-
-  manualForm.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const val = manualInput.value.trim();
-    if (!val) return;
-    manualInput.value = "";
-    dispatchPrompt(val);
-  });
-
-  // Spoken TTS Reply with Auto-Resume of Continuous Listening
+  // Spoken TTS + Continuous Voice Recognition
   function speakResponse(text) {
     if (!("speechSynthesis" in window)) {
       resumeListeningIfContinuous();
@@ -471,10 +607,10 @@
       try { recognition.stop(); } catch {}
     }
 
-    setOrbVisualState("speaking", "Respondiendo...", text.slice(0, 140));
+    setVoiceUiState("speaking", "Respondiendo en voz alta (toca el micrófono para saltar)...");
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = "es-CO";
-    utter.rate = 1.04;
+    utter.rate = 1.05;
 
     utter.onend = () => {
       isSpeaking = false;
@@ -489,10 +625,10 @@
 
   function resumeListeningIfContinuous() {
     if (!continuousMode) {
-      setOrbVisualState("idle", "Conversación en pausa", "Toca el núcleo para reanudar la escucha continua.");
+      setVoiceUiState("idle");
       return;
     }
-    setOrbVisualState("listening", "Escuchando continuamente...", "Habla cuando quieras dar la siguiente instrucción.");
+    setVoiceUiState("listening", "Escuchando continuamente...");
     if (recognition) {
       try { recognition.start(); } catch {}
     }
@@ -516,15 +652,15 @@
         let sum = 0;
         for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
         const avg = sum / dataArray.length / 255;
-        const innerScale = (1 + avg * 0.42).toFixed(3);
-        const outerScale = (1 + avg * 0.68).toFixed(3);
-        orbRingInner.style.setProperty("--orb-scale", innerScale);
-        orbRingOuter.style.setProperty("--orb-scale", outerScale);
+        const scale = (1 + avg * 0.65).toFixed(3);
+        micHalo.style.setProperty("--mic-scale", scale);
         rafId = requestAnimationFrame(tick);
       };
       tick();
     } catch {
-      voiceSubtitle.textContent = "Permite el acceso al micrófono en el navegador para usar voz continua.";
+      setVoiceUiState("idle");
+      voiceLiveBar.classList.remove("hidden");
+      voiceLiveText.textContent = "Permite el acceso al micrófono en tu navegador.";
     }
   }
 
@@ -561,10 +697,10 @@
         }
       }
       if (interim.trim()) {
-        voiceSubtitle.textContent = `"${interim.trim()}..."`;
+        voiceLiveText.textContent = `"${interim.trim()}..."`;
       }
       if (finalChunk.trim()) {
-        voiceSubtitle.textContent = `"${finalChunk.trim()}"`;
+        voiceLiveText.textContent = "Escuchando continuamente...";
         dispatchPrompt(finalChunk.trim());
       }
     };
@@ -575,14 +711,15 @@
           if (continuousMode && !isSpeaking) {
             try { rec.start(); } catch {}
           }
-        }, 250);
+        }, 240);
       }
     };
 
     rec.onerror = (ev) => {
       if (ev.error === "not-allowed") {
         stopContinuousVoice();
-        voiceSubtitle.textContent = "Acceso al micrófono bloqueado por el navegador.";
+        voiceLiveBar.classList.remove("hidden");
+        voiceLiveText.textContent = "Permiso de micrófono bloqueado en el navegador.";
       }
     };
     return rec;
@@ -590,8 +727,9 @@
 
   async function startContinuousVoice() {
     if (!SpeechRecognition) {
-      manualForm.classList.remove("hidden");
-      voiceSubtitle.textContent = "Este navegador no expone Web Speech continuo; usa Chrome/Edge móvil o el cuadro inferior.";
+      voiceLiveBar.classList.remove("hidden");
+      voiceLiveText.textContent = "Tu navegador no soporta voz web continua; usa Chrome o Edge.";
+      manualInput.focus();
       return;
     }
     if (window.speechSynthesis) {
@@ -601,7 +739,7 @@
     continuousMode = true;
     if (!recognition) recognition = initSpeechRecognition();
     await startAcousticVisualizer();
-    setOrbVisualState("listening", "Escuchando continuamente...", "Habla con naturalidad; no necesitas volver a tocar la pantalla.");
+    setVoiceUiState("listening", "Escuchando continuamente...");
     try { recognition.start(); } catch {}
   }
 
@@ -613,10 +751,10 @@
       try { recognition.stop(); } catch {}
     }
     stopAcousticVisualizer();
-    setOrbVisualState("idle", "Conversación continua en espera", "Toca el núcleo central cuando quieras retomar la voz.");
+    setVoiceUiState(isWorking ? "working" : "idle");
   }
 
-  function toggleVoice() {
+  btnVoiceToggle.addEventListener("click", () => {
     if (isSpeaking && window.speechSynthesis) {
       window.speechSynthesis.cancel();
       isSpeaking = false;
@@ -628,10 +766,7 @@
     } else {
       startContinuousVoice();
     }
-  }
-
-  btnOrb.addEventListener("click", toggleVoice);
-  btnToggleMic.addEventListener("click", toggleVoice);
+  });
 
   // Workstation Tunnel Health Polling
   async function refreshWorkstationStatus() {
@@ -642,28 +777,28 @@
         return;
       }
       const data = await resp.json();
-      tabSsh.classList.toggle("nav-tab-alert", !data.has_authorized_keys);
+      sshAlertDot.classList.toggle("hidden", Boolean(data.has_authorized_keys));
       if (data.online) {
         tunnelDot.className = "status-dot online";
         tunnelLabel.textContent = `Estación en línea · ${data.latency_ms} ms`;
       } else if (!data.has_authorized_keys) {
         tunnelDot.className = "status-dot offline";
-        tunnelLabel.textContent = "Falta llave SSH";
+        tunnelLabel.textContent = "Pendiente autorizar llave SSH";
       } else {
         tunnelDot.className = "status-dot offline";
-        tunnelLabel.textContent = "Túnel desconectado";
+        tunnelLabel.textContent = "Estación desconectada";
       }
     } catch {
       tunnelDot.className = "status-dot offline";
-      tunnelLabel.textContent = "Sin conexión";
+      tunnelLabel.textContent = "Sin conexión al servidor";
     }
   }
 
-  // Context Picker Modal (Conversations & Local Repositories)
+  // Context Picker Sheet (Conversations & Projects)
   async function openContextModal() {
     contextModal.classList.remove("hidden");
     sheetSearch.value = "";
-    sheetList.textContent = "Cargando desde la estación local...";
+    sheetList.textContent = "Consultando estación local...";
     try {
       const [convResp, projResp] = await Promise.all([
         fetch("/api/workspace/conversations?limit=50"),
@@ -695,36 +830,39 @@
           (c.project_name || "").toLowerCase().includes(q)
       );
       if (!filtered.length) {
-        sheetList.textContent = "No se encontraron conversaciones.";
+        sheetList.textContent = "No hay conversaciones que coincidan.";
         return;
       }
       filtered.forEach((c) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "sheet-item";
-        const left = document.createElement("div");
         const title = document.createElement("div");
         title.className = "sheet-item-title";
         title.textContent = c.title;
         const sub = document.createElement("div");
         sub.className = "sheet-item-sub";
         sub.textContent = `${c.project_name || "General"} · ${c.run_state === "RUN_STATE_RUNNING" ? "En ejecución" : "Disponible"}`;
-        left.appendChild(title);
-        left.appendChild(sub);
-        btn.appendChild(left);
+        btn.appendChild(title);
+        btn.appendChild(sub);
 
         btn.addEventListener("click", async () => {
           activeConversationId = c.id;
           activeConversationTitle = c.title;
           activeProjectFolder = c.project_name || "";
-          updateContextBanner();
+          updateContextPill();
           contextModal.classList.add("hidden");
-          liveCardLabel.textContent = `Conversación Seleccionada · ${c.title}`;
-          liveCardBody.textContent = "Cargando último contexto de la conversación...";
+          switchMainView("voice");
+          messagesList.innerHTML = "";
+          showWorkingTurn("Cargando conversación...");
+
           const detailResp = await fetch(`/api/workspace/conversations/${encodeURIComponent(c.id)}`);
           if (detailResp.ok) {
             const detail = await detailResp.json();
-            liveCardBody.textContent = detail.final_result || "Conversación lista para recibir instrucciones por voz.";
+            renderFullConversationHistory(detail.messages || [], detail.final_result || "");
+          } else {
+            clearWorkingTurn();
+            syncEmptyStateVisibility();
           }
         });
         sheetList.appendChild(btn);
@@ -732,32 +870,32 @@
     } else {
       const filtered = cachedProjects.filter((p) => !q || p.folder.toLowerCase().includes(q));
       if (!filtered.length) {
-        sheetList.textContent = "No se encontraron carpetas de proyectos.";
+        sheetList.textContent = "No hay proyectos que coincidan.";
         return;
       }
       filtered.forEach((p) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "sheet-item";
-        const left = document.createElement("div");
         const title = document.createElement("div");
         title.className = "sheet-item-title";
         title.textContent = p.folder;
         const sub = document.createElement("div");
         sub.className = "sheet-item-sub";
-        sub.textContent = `${(p.vcs || "").toUpperCase()}${p.branch ? " · rama " + p.branch : ""}`;
-        left.appendChild(title);
-        left.appendChild(sub);
-        btn.appendChild(left);
+        sub.textContent = `${(p.vcs || "").toUpperCase()}${p.branch ? " · " + p.branch : ""}`;
+        btn.appendChild(title);
+        btn.appendChild(sub);
 
         btn.addEventListener("click", () => {
           activeConversationId = "";
           activeConversationTitle = "";
           activeProjectFolder = p.folder;
-          updateContextBanner();
+          clearWorkingTurn();
+          messagesList.innerHTML = "";
+          syncEmptyStateVisibility();
+          updateContextPill();
           contextModal.classList.add("hidden");
-          liveCardLabel.textContent = `Proyecto Seleccionado · ${p.folder}`;
-          liveCardBody.textContent = `Tu próxima instrucción por voz creará un chat conectado directamente a ${p.folder}.`;
+          switchMainView("voice");
         });
         sheetList.appendChild(btn);
       });
@@ -765,6 +903,7 @@
   }
 
   btnOpenContext.addEventListener("click", openContextModal);
+  btnEmptyPickProject.addEventListener("click", openContextModal);
   btnCloseModal.addEventListener("click", () => contextModal.classList.add("hidden"));
   contextModal.addEventListener("click", (ev) => {
     if (ev.target === contextModal) contextModal.classList.add("hidden");
@@ -772,21 +911,183 @@
 
   sheetTabConvs.addEventListener("click", () => {
     sheetMode = "conversations";
-    sheetTabConvs.className = "btn btn-primary sheet-tab-btn";
-    sheetTabProjs.className = "btn btn-ghost sheet-tab-btn";
+    sheetTabConvs.classList.add("active");
+    sheetTabProjs.classList.remove("active");
     renderSheetItems();
   });
 
   sheetTabProjs.addEventListener("click", () => {
     sheetMode = "projects";
-    sheetTabProjs.className = "btn btn-primary sheet-tab-btn";
-    sheetTabConvs.className = "btn btn-ghost sheet-tab-btn";
+    sheetTabProjs.classList.add("active");
+    sheetTabConvs.classList.remove("active");
     renderSheetItems();
   });
 
   sheetSearch.addEventListener("input", renderSheetItems);
 
-  // Audit Logs View Logic
+  // SSH Pairing Subview Logic
+  function showSshFeedback(message, isError = false) {
+    sshFeedback.textContent = message;
+    sshFeedback.className = isError ? "ssh-feedback ssh-feedback-error" : "ssh-feedback ssh-feedback-ok";
+    sshFeedback.classList.remove("hidden");
+  }
+
+  function buildWorkstationEnvBlock(cfg) {
+    return [
+      "WORKSTATION_BIND_HOST=127.0.0.1",
+      "WORKSTATION_BIND_PORT=19443",
+      `BRIDGE_SHARED_SECRET=${cfg.bridge_shared_secret}`,
+      "WORKSTATION_DAEMON_DIR=~/.gemini/antigravity/daemon",
+      "WORKSTATION_PROJECTS_META_DIR=~/.gemini/config/projects",
+      "WORKSTATION_REPOSITORIES_ROOT=/srv/projects",
+      `REMOTE_SSH_HOST=${cfg.ssh_host}`,
+      `REMOTE_SSH_PORT=${cfg.ssh_port}`,
+      `REMOTE_SSH_USER=${cfg.ssh_user}`,
+    ].join("\n");
+  }
+
+  async function loadSshConfiguration() {
+    try {
+      const resp = await fetch("/api/workspace/ssh-config");
+      if (resp.status === 401) {
+        window.location.replace("/login");
+        return;
+      }
+      if (!resp.ok) return;
+      const data = await resp.json();
+      latestSshConfig = data;
+      sshPortBadge.textContent = `Puerto ${data.ssh_port}`;
+      sshEnvPreview.textContent = buildWorkstationEnvBlock(data);
+
+      const keys = data.keys || [];
+      sshKeysCount.textContent = `${keys.length} ${keys.length === 1 ? "activa" : "activas"}`;
+      btnGoVoice.classList.toggle("hidden", keys.length === 0);
+      sshAlertDot.classList.toggle("hidden", keys.length > 0);
+
+      sshKeysList.innerHTML = "";
+      if (!keys.length) {
+        const empty = document.createElement("div");
+        empty.className = "card-sub";
+        empty.textContent = "Aún no hay llaves registradas.";
+        sshKeysList.appendChild(empty);
+        return;
+      }
+
+      keys.forEach((k) => {
+        const row = document.createElement("div");
+        row.className = "ssh-key-item";
+
+        const info = document.createElement("div");
+        info.className = "ssh-key-meta";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "ssh-key-title-row";
+        const nameEl = document.createElement("strong");
+        nameEl.textContent = k.label;
+        const typeBadge = document.createElement("span");
+        typeBadge.className = "badge badge-project";
+        typeBadge.textContent = k.key_type;
+        titleRow.appendChild(nameEl);
+        titleRow.appendChild(typeBadge);
+
+        const fpEl = document.createElement("div");
+        fpEl.className = "ssh-key-fp tabular-nums";
+        fpEl.textContent = k.fingerprint;
+
+        const subEl = document.createElement("div");
+        subEl.className = "ssh-key-sub";
+        const dt = k.created_at ? new Date(k.created_at).toLocaleString() : "";
+        subEl.textContent = `${k.created_by}${dt ? " · " + dt : ""}`;
+
+        info.appendChild(titleRow);
+        info.appendChild(fpEl);
+        info.appendChild(subEl);
+
+        const revokeBtn = document.createElement("button");
+        revokeBtn.type = "button";
+        revokeBtn.className = "btn btn-danger btn-sm";
+        revokeBtn.textContent = "Revocar";
+        revokeBtn.addEventListener("click", async () => {
+          const delResp = await fetch(`/api/workspace/ssh-keys/${encodeURIComponent(k.id)}`, {
+            method: "DELETE",
+            headers: { "X-CSRF-Token": csrfToken },
+          });
+          if (delResp.ok) {
+            showSshFeedback(`Llave "${k.label}" revocada.`);
+            await loadSshConfiguration();
+            refreshWorkstationStatus();
+          }
+        });
+
+        row.appendChild(info);
+        row.appendChild(revokeBtn);
+        sshKeysList.appendChild(row);
+      });
+    } catch {
+      showSshFeedback("No fue posible cargar la configuración SSH.", true);
+    }
+  }
+
+  sshKeyForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const publicKey = sshPubkeyInput.value.trim();
+    const label = sshKeyLabel.value.trim();
+    if (!publicKey) return;
+
+    btnSaveSshKey.disabled = true;
+    try {
+      const resp = await fetch("/api/workspace/ssh-keys", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ public_key: publicKey, label }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showSshFeedback(data.detail || "Formato de llave pública inválido.", true);
+        return;
+      }
+      sshPubkeyInput.value = "";
+      sshKeyLabel.value = "";
+      showSshFeedback(`Llave autorizada (${data.key.fingerprint}).`);
+      await loadSshConfiguration();
+      refreshWorkstationStatus();
+    } catch {
+      showSshFeedback("Error de red al guardar la llave.", true);
+    } finally {
+      btnSaveSshKey.disabled = false;
+    }
+  });
+
+  btnCopyEnv.addEventListener("click", async () => {
+    if (!latestSshConfig) return;
+    try {
+      await navigator.clipboard.writeText(buildWorkstationEnvBlock(latestSshConfig));
+      showSshFeedback("Configuración workstation.env copiada.");
+    } catch {
+      showSshFeedback("Selecciona y copia manualmente el bloque.", true);
+    }
+  });
+
+  btnRotateSecret.addEventListener("click", async () => {
+    btnRotateSecret.disabled = true;
+    try {
+      const resp = await fetch("/api/workspace/rotate-bridge-secret", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken },
+      });
+      if (resp.ok) {
+        await loadSshConfiguration();
+        showSshFeedback("Nueva clave HMAC generada. Actualiza workstation.env en tu equipo.");
+      }
+    } finally {
+      btnRotateSecret.disabled = false;
+    }
+  });
+
+  // Audit Logs Subview Logic
   async function loadAuditLogs() {
     const params = new URLSearchParams({
       search: filterSearch.value.trim(),
@@ -813,7 +1114,7 @@
     if (!data.items || !data.items.length) {
       const empty = document.createElement("div");
       empty.className = "log-card";
-      empty.textContent = "Aún no hay ejecuciones registradas con los filtros actuales.";
+      empty.textContent = "Sin registros para los filtros seleccionados.";
       auditList.appendChild(empty);
       return;
     }
@@ -857,11 +1158,11 @@
 
       const promptDiv = document.createElement("div");
       promptDiv.className = "log-prompt";
-      promptDiv.textContent = `Instrucción: "${item.prompt_text}"`;
+      promptDiv.textContent = item.prompt_text;
 
       const resDiv = document.createElement("div");
-      resDiv.className = "log-result";
-      resDiv.textContent = item.final_result;
+      resDiv.className = "log-result msg-prose";
+      renderMarkdownInto(resDiv, item.final_result);
 
       card.appendChild(top);
       card.appendChild(promptDiv);
@@ -870,7 +1171,7 @@
       if (item.files_affected && item.files_affected.length) {
         const filesDiv = document.createElement("div");
         filesDiv.className = "log-files";
-        filesDiv.textContent = `Archivos intervenidos: ${item.files_affected.join(", ")}`;
+        filesDiv.textContent = item.files_affected.join(", ");
         card.appendChild(filesDiv);
       }
 
@@ -879,16 +1180,21 @@
         actionsDiv.className = "log-actions-row";
         const resumeBtn = document.createElement("button");
         resumeBtn.type = "button";
-        resumeBtn.className = "btn btn-ghost btn-compact";
-        resumeBtn.textContent = "Retomar conversación por voz";
-        resumeBtn.addEventListener("click", () => {
+        resumeBtn.className = "btn btn-ghost btn-sm";
+        resumeBtn.textContent = "Abrir en el chat";
+        resumeBtn.addEventListener("click", async () => {
           activeConversationId = item.conversation_id;
           activeConversationTitle = item.conversation_title;
           activeProjectFolder = item.project_folder || "";
-          updateContextBanner();
-          liveCardLabel.textContent = `Conversación Retomada · ${item.conversation_title}`;
-          liveCardBody.textContent = item.final_result;
+          updateContextPill();
           switchMainView("voice");
+          const detailResp = await fetch(`/api/workspace/conversations/${encodeURIComponent(item.conversation_id)}`);
+          if (detailResp.ok) {
+            const detail = await detailResp.json();
+            renderFullConversationHistory(detail.messages || [], detail.final_result || item.final_result);
+          } else {
+            renderFullConversationHistory([], item.final_result);
+          }
         });
         actionsDiv.appendChild(resumeBtn);
         card.appendChild(actionsDiv);
@@ -906,7 +1212,7 @@
     filterSearch._t = setTimeout(loadAuditLogs, 280);
   });
 
-  updateContextBanner();
+  updateContextPill();
   connectWebSocket();
   refreshWorkstationStatus();
   setInterval(refreshWorkstationStatus, 15000);
