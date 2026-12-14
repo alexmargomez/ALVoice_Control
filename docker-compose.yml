@@ -4,13 +4,17 @@ services:
     container_name: alvoice-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: "${DB_USER:-${POSTGRES_USER:-alvoice}}"
+      POSTGRES_USER: "${DB_USER:-${POSTGRES_USER:-postgres}}"
       POSTGRES_PASSWORD: "${DB_PASSWORD:-${POSTGRES_PASSWORD:-alvoice_db_pass}}"
       POSTGRES_DB: "${DB_NAME:-${POSTGRES_DB:-alvoice_control}}"
     volumes:
       - alvoice_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-${POSTGRES_USER:-alvoice}} -d ${DB_NAME:-${POSTGRES_DB:-alvoice_control}}"]
+      test:
+        [
+          "CMD-SHELL",
+          "if [ ! -f /tmp/.pg_role_ready ]; then if psql -U postgres -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then touch /tmp/.pg_role_ready; elif psql -U alvoice -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then psql -U alvoice -d postgres -c \"CREATE ROLE postgres WITH SUPERUSER LOGIN PASSWORD '$${POSTGRES_PASSWORD}';\" >/dev/null 2>&1 && touch /tmp/.pg_role_ready; fi; fi && pg_isready -U ${DB_USER:-${POSTGRES_USER:-postgres}} -d ${DB_NAME:-${POSTGRES_DB:-alvoice_control}}",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -47,7 +51,7 @@ services:
       DB_HOST: "${DB_HOST:-postgres}"
       DB_PORT: "${DB_PORT:-5432}"
       DB_NAME: "${DB_NAME:-${POSTGRES_DB:-alvoice_control}}"
-      DB_USER: "${DB_USER:-${POSTGRES_USER:-alvoice}}"
+      DB_USER: "${DB_USER:-${POSTGRES_USER:-postgres}}"
       DB_PASSWORD: "${DB_PASSWORD:-${POSTGRES_PASSWORD:-alvoice_db_pass}}"
       COOKIE_SECURE: "${COOKIE_SECURE:-true}"
       SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-12}"

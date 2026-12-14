@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     db_host: str = "postgres"
     db_port: int = 5432
     db_name: str = "alvoice_control"
-    db_user: str = "alvoice"
+    db_user: str = "postgres"
     db_password: str = ""
     postgres_db: str = ""
     postgres_user: str = ""
@@ -65,7 +65,7 @@ class Settings(BaseSettings):
 
         raw_db_url = self.database_url.strip()
         if not raw_db_url or "replace-db-password" in raw_db_url:
-            user = (self.db_user or self.postgres_user or "alvoice").strip()
+            user = (self.db_user or self.postgres_user or "postgres").strip()
             password = (self.db_password or self.postgres_password or "alvoice_db_pass").strip()
             host = (self.db_host or "postgres").strip()
             name = (self.db_name or self.postgres_db or "alvoice_control").strip()
