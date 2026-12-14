@@ -341,3 +341,80 @@ def test_standard_db_password_and_jwt_secret_auto_resolution():
     assert cfg.database_url == "postgresql+psycopg://alvoice:db_1f5dedadf3214c9853c6ac1f@postgres:5432/alvoice_control"
     assert cfg.app_secret_key == panel_jwt
     assert cfg.parsed_allowed_origins == []
+
+
+def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypatch):
+    import app.api.voice_routes as voice_routes
+    from app.voice.orchestrator import (
+        VOICE_HINT_SUFFIX,
+        build_spoken_summary,
+        sanitize_conversation_payload,
+        split_written_and_spoken_response,
+    )
+
+    raw_response = (
+        "### Cambios aplicados\n"
+        "Se modificó [voice_console.js](file:///srv/app/static/js/voice_console.js#L501-L606) y `/srv/app/main.py`.\n"
+        "```python\nprint('ok')\n```\n"
+        "- `.venv/bin/pytest -v server/tests/test_platform.py`: 5 passed\n\n"
+        "<resumen_voz>Listo, ya separé los botones de audio y dejé la voz natural configurada.</resumen_voz>"
+    )
+    written, spoken = split_written_and_spoken_response(raw_response)
+    assert "<resumen_voz>" not in written
+    assert "### Cambios aplicados" in written
+    assert spoken == "Listo, ya separé los botones de audio y dejé la voz natural configurada."
+
+    # Fallback without <resumen_voz> stays concise, strips paths/headings/code, and avoids 460-char monologues
+    fallback_spoken = build_spoken_summary(
+        "### Verificación\nSe actualizó `/srv/projects/api/routes.py` (#L10-L24) con la validación de sesión. "
+        "También se añadieron detalles extensos de arquitectura interna que no hace falta recitar completos en voz alta."
+    )
+    assert "/srv/projects" not in fallback_spoken
+    assert "#L10" not in fallback_spoken
+    assert len(fallback_spoken) <= 185
+
+    sanitized = sanitize_conversation_payload(
+        {
+            "final_result": raw_response,
+            "messages": [
+                {"role": "user", "text": f"Revisa los logs{VOICE_HINT_SUFFIX}"},
+                {"role": "assistant", "text": raw_response},
+            ],
+        }
+    )
+    assert sanitized["messages"][0]["text"] == "Revisa los logs"
+    assert "<resumen_voz>" not in sanitized["messages"][1]["text"]
+
+    async def fake_synth(text: str, voice: str, rate: str) -> bytes:
+        assert voice == "es-CO-SalomeNeural"
+        return b"ID3-FAKE-NEURAL-MP3"
+
+    monkeypatch.setattr(voice_routes, "synthesize_neural_mp3", fake_synth)
+
+    create_or_update_admin("voice_tester", "StrongPass#2026!Secure", reset_mfa=True)
+    with TestClient(app) as client:
+        unauth_tts = client.post("/api/voice/tts", json={"text": "Hola"})
+        assert unauth_tts.status_code == 401
+
+        r1 = client.post("/api/auth/login", json={"username": "voice_tester", "password": "StrongPass#2026!Secure"})
+        d1 = r1.json()
+        code = generate_current_totp(d1["manual_secret"])
+        r2 = client.post("/api/auth/verify-mfa", json={"challenge_token": d1["challenge_token"], "totp_code": code})
+        csrf = r2.json()["csrf_token"]
+
+        home = client.get("/")
+        assert 'id="btn-dictate-audio"' in home.text
+        assert 'id="btn-voice-toggle"' in home.text
+        assert "media-src 'self' blob: data:" in home.headers["content-security-policy"]
+
+        no_csrf_tts = client.post("/api/voice/tts", json={"text": "Listo."})
+        assert no_csrf_tts.status_code == 403
+
+        ok_tts = client.post(
+            "/api/voice/tts",
+            headers={"X-CSRF-Token": csrf},
+            json={"text": "Listo, cambios aplicados."},
+        )
+        assert ok_tts.status_code == 200
+        assert ok_tts.headers["content-type"].startswith("audio/mpeg")
+        assert ok_tts.content == b"ID3-FAKE-NEURAL-MP3"

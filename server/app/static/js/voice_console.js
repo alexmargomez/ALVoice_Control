@@ -49,7 +49,11 @@
   const manualForm = document.getElementById("manual-form");
   const manualInput = document.getElementById("manual-input");
   const btnSendText = document.getElementById("btn-send-text");
+  const btnDictateAudio = document.getElementById("btn-dictate-audio");
+  const iconDictateMic = document.getElementById("icon-dictate-mic");
+  const iconDictateStop = document.getElementById("icon-dictate-stop");
   const btnVoiceToggle = document.getElementById("btn-voice-toggle");
+  const micBtnWrap = btnVoiceToggle ? btnVoiceToggle.closest(".mic-btn-wrap") : null;
   const micHalo = document.getElementById("mic-halo");
   const iconMicDefault = document.getElementById("icon-mic-default");
   const iconMicActive = document.getElementById("icon-mic-active");
@@ -86,6 +90,7 @@
 
   // State
   let ws = null;
+  let voiceMode = "off"; // "off" | "dictate" | "continuous"
   let continuousMode = false;
   let isWorking = false;
   let isSpeaking = false;
@@ -102,11 +107,49 @@
 
   // Speech & WebAudio
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+  const langFallbacks = ["es-CO", "es-ES", "es", ""];
+  let langFallbackIndex = 0;
   let recognition = null;
+  let isRecognitionActive = false;
+  let pendingStartMode = "";
+  let restartTimer = null;
+  let speechWatchdogTimer = null;
+  let speechUnlocked = false;
+  let visualizerBlocked = isMobileDevice;
+  let networkErrorCount = 0;
+  let lastDispatchedPrompt = "";
+  let lastDispatchedAt = 0;
+  let dictateBuffer = "";
+  let dictateInterim = "";
+  let dictateSubmitted = false;
   let audioCtx = null;
   let analyser = null;
   let micStream = null;
   let rafId = null;
+  const ttsAudio = new Audio();
+  ttsAudio.preload = "auto";
+  let ttsObjectUrl = "";
+  let ttsAbortController = null;
+
+  // Dynamic Visual Viewport Height Sync (prevents mobile bottom bar / keyboard clipping)
+  function syncViewportHeight() {
+    const vv = window.visualViewport;
+    const h = vv ? Math.round(vv.height) : window.innerHeight;
+    if (h > 120) {
+      document.documentElement.style.setProperty("--app-height", `${h}px`);
+    }
+  }
+  syncViewportHeight();
+  window.addEventListener("resize", syncViewportHeight);
+  window.addEventListener("orientationchange", () => setTimeout(syncViewportHeight, 120));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncViewportHeight);
+    window.visualViewport.addEventListener("scroll", syncViewportHeight);
+  }
+  if ("speechSynthesis" in window && typeof window.speechSynthesis.addEventListener === "function") {
+    window.speechSynthesis.addEventListener("voiceschanged", () => window.speechSynthesis.getVoices());
+  }
 
   // Theme Setup
   function applyTheme(theme) {
@@ -437,10 +480,24 @@
 
   // Unified Voice Visual State
   function setVoiceUiState(state, liveMessage) {
-    btnVoiceToggle.setAttribute("data-state", state);
-    const activeVisual = state === "listening" || state === "working" || state === "speaking";
-    iconMicDefault.classList.toggle("hidden", activeVisual);
-    iconMicActive.classList.toggle("hidden", !activeVisual);
+    const isDictating = state === "dictating";
+    if (btnDictateAudio) {
+      btnDictateAudio.setAttribute("data-state", isDictating ? "dictating" : "idle");
+      iconDictateMic.classList.toggle("hidden", isDictating);
+      iconDictateStop.classList.toggle("hidden", !isDictating);
+    }
+
+    const contState = isDictating ? "idle" : state;
+    btnVoiceToggle.setAttribute("data-state", contState);
+    const activeContVisual = contState === "listening" || contState === "working" || contState === "speaking";
+    const enlargeListening = contState === "listening" || contState === "speaking";
+    if (micBtnWrap) {
+      micBtnWrap.classList.toggle("is-active", enlargeListening);
+    }
+    iconMicDefault.classList.toggle("hidden", activeContVisual);
+    iconMicActive.classList.toggle("hidden", !activeContVisual);
+    micHalo.classList.toggle("is-passive-pulse", contState === "listening" && (visualizerBlocked || !micStream));
+    voiceLiveBar.setAttribute("data-active-mode", state);
 
     if (state === "idle" && !isWorking) {
       voiceLiveBar.classList.add("hidden");
@@ -471,6 +528,7 @@
     ev.preventDefault();
     const val = manualInput.value.trim();
     if (!val) return;
+    unlockSpeechSynthesis();
     manualInput.value = "";
     syncComposerHeight();
     dispatchPrompt(val);
@@ -503,14 +561,18 @@
       activeProjectFolder = msg.project_folder || activeProjectFolder;
       updateContextPill();
       showWorkingTurn("Procesando en estación local...");
-      setVoiceUiState("working", "Ejecutando en estación local...");
+      if (voiceMode !== "dictate") {
+        setVoiceUiState("working", "Ejecutando en estación local...");
+      }
       return;
     }
 
     if (msg.type === "execution_progress") {
       const stepDesc = `Ejecutando ${msg.last_tool || "acción"} (paso ${msg.step_count})...`;
       showWorkingTurn(stepDesc);
-      setVoiceUiState("working", stepDesc);
+      if (voiceMode !== "dictate") {
+        setVoiceUiState("working", stepDesc);
+      }
       return;
     }
 
@@ -525,7 +587,7 @@
       appendAssistantTurn(msg.final_result || "Tarea completada.", msg.files_affected || []);
       if (continuousMode) {
         speakResponse(msg.spoken_summary || "Listo.");
-      } else {
+      } else if (voiceMode !== "dictate") {
         setVoiceUiState("idle");
       }
       return;
@@ -537,7 +599,7 @@
       appendAssistantTurn("*Ejecución detenida.*");
       if (continuousMode) {
         speakResponse("Detenido.");
-      } else {
+      } else if (voiceMode !== "dictate") {
         setVoiceUiState("idle");
       }
       return;
@@ -549,7 +611,7 @@
       appendAssistantTurn(`**No se pudo completar la operación:** ${msg.error || "Error de comunicación."}`);
       if (continuousMode) {
         speakResponse("Ocurrió un inconveniente al comunicar con la estación.");
-      } else {
+      } else if (voiceMode !== "dictate") {
         setVoiceUiState("idle");
       }
     }
@@ -570,9 +632,7 @@
       return;
     }
 
-    if (window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
+    stopActiveAudioOutput();
     isSpeaking = false;
 
     switchMainView("voice");
@@ -585,6 +645,7 @@
         prompt: clean,
         conversation_id: activeConversationId,
         project_folder: activeProjectFolder,
+        voice_reply: continuousMode,
       })
     );
   }
@@ -607,59 +668,241 @@
     switchMainView("voice");
   });
 
-  // Spoken TTS + Continuous Voice Recognition
-  function speakResponse(text) {
-    if (!("speechSynthesis" in window)) {
+  function clearRestartTimer() {
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+  }
+
+  function clearSpeechWatchdog() {
+    if (speechWatchdogTimer) {
+      clearTimeout(speechWatchdogTimer);
+      speechWatchdogTimer = null;
+    }
+  }
+
+  function stopActiveAudioOutput() {
+    clearSpeechWatchdog();
+    if (ttsAbortController) {
+      try { ttsAbortController.abort(); } catch {}
+      ttsAbortController = null;
+    }
+    try {
+      ttsAudio.onended = null;
+      ttsAudio.onerror = null;
+      ttsAudio.pause();
+      ttsAudio.removeAttribute("src");
+    } catch {}
+    if (ttsObjectUrl) {
+      try { URL.revokeObjectURL(ttsObjectUrl); } catch {}
+      ttsObjectUrl = "";
+    }
+    if (window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
+  function unlockSpeechSynthesis() {
+    if (speechUnlocked) return;
+    speechUnlocked = true;
+    try {
+      if ("speechSynthesis" in window) {
+        const probe = new SpeechSynthesisUtterance("");
+        probe.volume = 0;
+        window.speechSynthesis.speak(probe);
+      }
+    } catch {}
+    try {
+      ttsAudio.muted = true;
+      ttsAudio.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
+      const p = ttsAudio.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          ttsAudio.pause();
+          ttsAudio.muted = false;
+        }).catch(() => {
+          ttsAudio.muted = false;
+        });
+      } else {
+        ttsAudio.muted = false;
+      }
+    } catch {
+      ttsAudio.muted = false;
+    }
+  }
+
+  function pickBestSpanishVoice() {
+    if (!("speechSynthesis" in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const esVoices = voices.filter((v) => /^es([-_]|$)/i.test(v.lang || ""));
+    if (!esVoices.length) return null;
+
+    const scoreVoice = (v) => {
+      const name = `${v.name || ""} ${v.voiceURI || ""}`;
+      const lang = v.lang || "";
+      let s = 0;
+      if (/natural|neural|online/i.test(name)) s += 40;
+      if (/salome|gonzalo|dalia|jorge/i.test(name)) s += 25;
+      if (/google|paulina|m[oó]nica|enhanced|premium/i.test(name)) s += 18;
+      if (/es[-_]CO/i.test(lang)) s += 12;
+      else if (/es[-_](MX|419|US)/i.test(lang)) s += 8;
+      if (!v.localService) s += 5;
+      return s;
+    };
+
+    return esVoices.slice().sort((a, b) => scoreVoice(b) - scoreVoice(a))[0] || null;
+  }
+
+  function startRecognitionNow() {
+    if (voiceMode === "off" || isSpeaking || isRecognitionActive) return false;
+    recognition = initSpeechRecognition();
+    if (!recognition) return false;
+    recognition.lang = langFallbacks[langFallbackIndex] || "";
+    recognition.continuous = voiceMode === "continuous" && !isMobileDevice;
+    try {
+      recognition.start();
+      return true;
+    } catch (err) {
+      if (err && err.name === "InvalidStateError") {
+        return true;
+      }
+      return false;
+    }
+  }
+
+  // Natural Neural TTS (with seamless local voice fallback) + Auto-Resume Continuous Listening
+  async function speakResponse(text) {
+    const cleanText = (text || "").trim();
+    stopActiveAudioOutput();
+    if (!cleanText || voiceMode !== "continuous") {
       resumeListeningIfContinuous();
       return;
     }
-    window.speechSynthesis.cancel();
+
+    clearRestartTimer();
     isSpeaking = true;
-    if (recognition) {
+    if (recognition && isRecognitionActive) {
       try { recognition.stop(); } catch {}
     }
 
-    setVoiceUiState("speaking", "Respondiendo en voz alta (toca el micrófono para saltar)...");
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = "es-CO";
-    utter.rate = 1.05;
+    setVoiceUiState("speaking", `Respondiendo: "${cleanText}"`);
+    let settled = false;
+    const finishSpeaking = () => {
+      if (settled) return;
+      settled = true;
+      stopActiveAudioOutput();
+      isSpeaking = false;
+      resumeListeningIfContinuous();
+    };
 
-    utter.onend = () => {
-      isSpeaking = false;
-      resumeListeningIfContinuous();
+    const speakWithBrowserFallback = () => {
+      if (settled || !isSpeaking) return;
+      if (!("speechSynthesis" in window)) {
+        finishSpeaking();
+        return;
+      }
+      const utter = new SpeechSynthesisUtterance(cleanText);
+      const preferredVoice = pickBestSpanishVoice();
+      if (preferredVoice) {
+        utter.voice = preferredVoice;
+        utter.lang = preferredVoice.lang || "es-CO";
+      } else {
+        utter.lang = "es-CO";
+      }
+      utter.rate = 1.03;
+      utter.onend = finishSpeaking;
+      utter.onerror = finishSpeaking;
+
+      const watchdogMs = Math.max(4500, Math.min(24000, cleanText.length * 95));
+      speechWatchdogTimer = setTimeout(finishSpeaking, watchdogMs);
+
+      try {
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+        window.speechSynthesis.speak(utter);
+      } catch {
+        finishSpeaking();
+      }
     };
-    utter.onerror = () => {
-      isSpeaking = false;
-      resumeListeningIfContinuous();
-    };
-    window.speechSynthesis.speak(utter);
+
+    const controller = new AbortController();
+    ttsAbortController = controller;
+    try {
+      const resp = await fetch("/api/voice/tts", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ text: cleanText }),
+        signal: controller.signal,
+      });
+      if (!isSpeaking || settled) return;
+      if (!resp.ok) {
+        speakWithBrowserFallback();
+        return;
+      }
+      const audioBlob = await resp.blob();
+      if (!isSpeaking || settled) return;
+      if (!audioBlob || !audioBlob.size) {
+        speakWithBrowserFallback();
+        return;
+      }
+
+      ttsObjectUrl = URL.createObjectURL(audioBlob);
+      ttsAudio.muted = false;
+      ttsAudio.src = ttsObjectUrl;
+      ttsAudio.onended = finishSpeaking;
+      ttsAudio.onerror = () => speakWithBrowserFallback();
+
+      speechWatchdogTimer = setTimeout(finishSpeaking, 26000);
+      await ttsAudio.play();
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return;
+      }
+      speakWithBrowserFallback();
+    }
   }
 
   function resumeListeningIfContinuous() {
-    if (!continuousMode) {
-      setVoiceUiState("idle");
+    if (voiceMode !== "continuous") {
+      setVoiceUiState(isWorking ? "working" : "idle");
       return;
     }
     setVoiceUiState("listening", "Escuchando continuamente...");
-    if (recognition) {
-      try { recognition.start(); } catch {}
-    }
+    startRecognitionNow();
   }
 
   async function startAcousticVisualizer() {
+    if (
+      visualizerBlocked ||
+      voiceMode !== "continuous" ||
+      micStream ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      return;
+    }
     try {
-      micStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      if (voiceMode !== "continuous" || visualizerBlocked) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      micStream = stream;
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const source = audioCtx.createMediaStreamSource(micStream);
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
       source.connect(analyser);
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      micHalo.classList.remove("is-passive-pulse");
 
       const tick = () => {
-        if (!continuousMode) return;
+        if (voiceMode !== "continuous" || !micStream) return;
         analyser.getByteFrequencyData(dataArray);
         let sum = 0;
         for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
@@ -670,9 +913,8 @@
       };
       tick();
     } catch {
-      setVoiceUiState("idle");
-      voiceLiveBar.classList.remove("hidden");
-      voiceLiveText.textContent = "Permite el acceso al micrófono en tu navegador.";
+      visualizerBlocked = true;
+      if (voiceMode === "continuous") micHalo.classList.add("is-passive-pulse");
     }
   }
 
@@ -687,17 +929,28 @@
       audioCtx.close().catch(() => {});
       audioCtx = null;
     }
+    micHalo.style.setProperty("--mic-scale", "1");
   }
 
   function initSpeechRecognition() {
     if (!SpeechRecognition) return null;
+    if (recognition) return recognition;
     const rec = new SpeechRecognition();
-    rec.lang = "es-CO";
-    rec.continuous = true;
+    rec.lang = langFallbacks[langFallbackIndex] || "";
+    rec.continuous = voiceMode === "continuous" && !isMobileDevice;
     rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    rec.onstart = () => {
+      isRecognitionActive = true;
+      networkErrorCount = 0;
+      if (voiceMode === "continuous" && !visualizerBlocked && !micStream) {
+        startAcousticVisualizer();
+      }
+    };
 
     rec.onresult = (event) => {
-      if (isSpeaking) return;
+      if (isSpeaking || voiceMode === "off") return;
       let interim = "";
       let finalChunk = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -708,30 +961,114 @@
           interim += transcript;
         }
       }
-      if (interim.trim()) {
-        voiceLiveText.textContent = `"${interim.trim()}..."`;
+
+      if (voiceMode === "dictate") {
+        dictateInterim = interim.trim();
+        if (finalChunk.trim()) {
+          dictateBuffer = `${dictateBuffer} ${finalChunk.trim()}`.trim();
+          dictateInterim = "";
+          const readyPrompt = dictateBuffer.trim();
+          if (readyPrompt && !dictateSubmitted) {
+            dictateSubmitted = true;
+            stopContinuousVoice();
+            dispatchPrompt(readyPrompt);
+          }
+          return;
+        }
+        const preview = `${dictateBuffer} ${dictateInterim}`.trim();
+        if (preview) {
+          voiceLiveText.textContent = `Audio: "${preview}..."`;
+        }
+        return;
       }
-      if (finalChunk.trim()) {
+
+      if (interim.trim()) {
+        voiceLiveText.textContent = `Escuchando: "${interim.trim()}..."`;
+      }
+      const cleanFinal = finalChunk.trim();
+      if (cleanFinal) {
+        const now = Date.now();
+        if (cleanFinal === lastDispatchedPrompt && now - lastDispatchedAt < 1800) {
+          return;
+        }
+        lastDispatchedPrompt = cleanFinal;
+        lastDispatchedAt = now;
         voiceLiveText.textContent = "Escuchando continuamente...";
-        dispatchPrompt(finalChunk.trim());
+        dispatchPrompt(cleanFinal);
       }
     };
 
     rec.onend = () => {
-      if (continuousMode && !isSpeaking) {
-        setTimeout(() => {
-          if (continuousMode && !isSpeaking) {
-            try { rec.start(); } catch {}
-          }
-        }, 240);
+      isRecognitionActive = false;
+      if (pendingStartMode) {
+        const nextMode = pendingStartMode;
+        pendingStartMode = "";
+        startVoiceMode(nextMode);
+        return;
+      }
+
+      if (voiceMode === "dictate") {
+        const pending = `${dictateBuffer} ${dictateInterim}`.trim();
+        stopContinuousVoice();
+        if (pending && !dictateSubmitted) {
+          dictateSubmitted = true;
+          dispatchPrompt(pending);
+        }
+        return;
+      }
+
+      if (voiceMode === "continuous" && !isSpeaking) {
+        clearRestartTimer();
+        restartTimer = setTimeout(() => {
+          restartTimer = null;
+          startRecognitionNow();
+        }, isMobileDevice ? 350 : 240);
       }
     };
 
     rec.onerror = (ev) => {
-      if (ev.error === "not-allowed") {
+      const err = ev.error || "";
+      if (err === "not-allowed" || err === "service-not-allowed") {
         stopContinuousVoice();
         voiceLiveBar.classList.remove("hidden");
-        voiceLiveText.textContent = "Permiso de micrófono bloqueado en el navegador.";
+        voiceLiveText.textContent = "Permiso de micrófono o dictado bloqueado en el navegador.";
+        return;
+      }
+      if (err === "audio-capture") {
+        if (!visualizerBlocked && micStream) {
+          visualizerBlocked = true;
+          stopAcousticVisualizer();
+          micHalo.classList.add("is-passive-pulse");
+          return;
+        }
+        stopContinuousVoice();
+        voiceLiveBar.classList.remove("hidden");
+        voiceLiveText.textContent = "No se pudo capturar el micrófono (verifica permisos o si otra app lo usa).";
+        return;
+      }
+      if (err === "language-not-supported") {
+        if (langFallbackIndex < langFallbacks.length - 1) {
+          langFallbackIndex += 1;
+          return;
+        }
+        stopContinuousVoice();
+        voiceLiveBar.classList.remove("hidden");
+        voiceLiveText.textContent = "El idioma español no está habilitado en el reconocimiento de voz.";
+        return;
+      }
+      if (err === "network") {
+        networkErrorCount += 1;
+        if (networkErrorCount >= 2 || voiceMode === "dictate") {
+          stopContinuousVoice();
+          voiceLiveBar.classList.remove("hidden");
+          voiceLiveText.textContent = "El reconocimiento de voz falló por red o bloqueo del navegador (prueba Chrome/Safari oficial).";
+        }
+        return;
+      }
+      if (err === "no-speech" && voiceMode === "dictate") {
+        stopContinuousVoice();
+        voiceLiveBar.classList.remove("hidden");
+        voiceLiveText.textContent = "No se detectó voz; toca el micrófono para intentar de nuevo.";
       }
     };
     return rec;
@@ -761,48 +1098,96 @@
     }
   });
 
-  async function startContinuousVoice() {
-    if (!SpeechRecognition) {
+  function startVoiceMode(mode) {
+    if (!window.isSecureContext) {
       voiceLiveBar.classList.remove("hidden");
-      voiceLiveText.textContent = "Tu navegador no soporta voz web continua; usa Chrome o Edge.";
+      voiceLiveText.textContent = "El navegador exige HTTPS para usar el micrófono.";
       manualInput.focus();
       return;
     }
-    if (window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-      isSpeaking = false;
+    if (!SpeechRecognition) {
+      voiceLiveBar.classList.remove("hidden");
+      voiceLiveText.textContent = "Este navegador no soporta voz web; en Android usa Chrome y en iPhone usa Safari.";
+      manualInput.focus();
+      return;
     }
-    continuousMode = true;
-    if (!recognition) recognition = initSpeechRecognition();
-    await acquireWakeLock();
-    await startAcousticVisualizer();
-    setVoiceUiState("listening", "Escuchando continuamente...");
-    try { recognition.start(); } catch {}
+
+    if (isRecognitionActive) {
+      pendingStartMode = mode;
+      stopContinuousVoice();
+      return;
+    }
+
+    unlockSpeechSynthesis();
+    stopActiveAudioOutput();
+    clearRestartTimer();
+    isSpeaking = false;
+    networkErrorCount = 0;
+    dictateBuffer = "";
+    dictateInterim = "";
+    dictateSubmitted = false;
+
+    voiceMode = mode;
+    continuousMode = mode === "continuous";
+
+    if (mode === "dictate") {
+      setVoiceUiState("dictating", "Escuchando audio... habla y toca de nuevo para enviar.");
+    } else {
+      setVoiceUiState("listening", "Escuchando continuamente...");
+      acquireWakeLock();
+    }
+
+    if (!startRecognitionNow()) {
+      stopContinuousVoice();
+      voiceLiveBar.classList.remove("hidden");
+      voiceLiveText.textContent = "No fue posible iniciar el micrófono en este navegador.";
+    }
   }
 
   function stopContinuousVoice() {
+    voiceMode = "off";
     continuousMode = false;
     isSpeaking = false;
-    if (window.speechSynthesis) window.speechSynthesis.cancel();
-    if (recognition) {
+    clearRestartTimer();
+    stopActiveAudioOutput();
+    if (recognition && isRecognitionActive) {
       try { recognition.stop(); } catch {}
     }
+    isRecognitionActive = false;
     stopAcousticVisualizer();
     releaseWakeLock();
     setVoiceUiState(isWorking ? "working" : "idle");
   }
 
+  if (btnDictateAudio) {
+    btnDictateAudio.addEventListener("click", () => {
+      if (voiceMode === "dictate") {
+        const pending = `${dictateBuffer} ${dictateInterim}`.trim();
+        dictateSubmitted = Boolean(pending);
+        stopContinuousVoice();
+        if (pending) {
+          dispatchPrompt(pending);
+        } else {
+          voiceLiveBar.classList.remove("hidden");
+          voiceLiveText.textContent = "No se detectó texto para enviar.";
+        }
+        return;
+      }
+      startVoiceMode("dictate");
+    });
+  }
+
   btnVoiceToggle.addEventListener("click", () => {
-    if (isSpeaking && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
+    if (isSpeaking) {
+      stopActiveAudioOutput();
       isSpeaking = false;
       resumeListeningIfContinuous();
       return;
     }
-    if (continuousMode) {
+    if (voiceMode === "continuous") {
       stopContinuousVoice();
     } else {
-      startContinuousVoice();
+      startVoiceMode("continuous");
     }
   });
 

@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     tunnel_ssh_user: str = "alvoice_tunnel"
 
     voice_provider_api_key: str = ""
+    tts_voice: str = "es-CO-SalomeNeural"
+    tts_rate: str = "+4%"
 
     @model_validator(mode="after")
     def resolve_panel_fallbacks(self) -> "Settings":

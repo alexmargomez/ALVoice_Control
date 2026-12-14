@@ -22,6 +22,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "img-src 'self' data:; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com; "
+            "media-src 'self' blob: data:; "
             "script-src 'self'; "
             "connect-src 'self' ws: wss:; "
             "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
