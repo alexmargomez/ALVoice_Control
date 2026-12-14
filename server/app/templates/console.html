@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{{ app_name }} · Consola de Voz Continua</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand-pill">{{ app_name }}</span>
+      <span id="tunnel-badge" class="tunnel-badge" title="Estado del enlace con la estación local">
+        <span id="tunnel-dot" class="status-dot"></span>
+        <span id="tunnel-label" class="tabular-nums">Verificando...</span>
+      </span>
+    </div>
+    <nav class="topbar-nav" aria-label="Navegación principal">
+      <button id="tab-voice" type="button" class="nav-tab active">Voz</button>
+      <button id="tab-audit" type="button" class="nav-tab">Logs</button>
+      <button id="btn-theme" type="button" class="nav-tab" title="Alternar tema claro/oscuro">Tema</button>
+      <button id="btn-logout" type="button" class="nav-tab" title="Cerrar sesión ({{ username }})">Salir</button>
+    </nav>
+  </header>
+
+  <!-- VIEW 1: MINIMALIST CONTINUOUS VOICE CONSOLE -->
+  <main id="view-voice" class="voice-stage">
+    <button id="btn-open-context" type="button" class="context-selector-bar" aria-label="Seleccionar conversación o proyecto">
+      <div class="context-meta" style="text-align:left;">
+        <div id="active-context-kind" class="context-label">Conversación Nueva</div>
+        <div id="active-context-title" class="context-title">Toca para elegir chat existente o proyecto local</div>
+      </div>
+      <span class="btn btn-ghost" style="padding:0.4rem 0.7rem;font-size:0.78rem;">Cambiar</span>
+    </button>
+
+    <section class="orb-zone" aria-live="polite">
+      <div class="orb-wrapper">
+        <div id="orb-ring-outer" class="orb-ring orb-ring-outer"></div>
+        <div id="orb-ring-inner" class="orb-ring"></div>
+        <button id="btn-orb" type="button" class="orb-core" data-state="idle" aria-label="Iniciar o pausar conversación continua">
+          <span id="orb-icon" style="font-size:1.75rem;line-height:1;">●</span>
+          <span id="orb-caption" style="font-size:0.78rem;font-weight:700;letter-spacing:0.03em;">INICIAR VOZ</span>
+        </button>
+      </div>
+      <h2 id="voice-heading" class="voice-state-heading">Conversación continua en espera</h2>
+      <p id="voice-subtitle" class="voice-state-sub">Toca el núcleo central para mantener el micrófono abierto y hablar sin usar las manos.</p>
+    </section>
+
+    <div style="width:100%;">
+      <section class="live-card">
+        <div id="live-card-label" class="live-card-label">Actividad Reciente</div>
+        <div id="live-card-body" class="live-card-body">Selecciona una conversación activa o un proyecto y habla con naturalidad.</div>
+      </section>
+
+      <div class="dock-controls">
+        <button id="btn-toggle-mic" type="button" class="btn btn-primary">Activar Escucha Continua</button>
+        <button id="btn-cancel-task" type="button" class="btn btn-danger hidden">Detener Ejecución</button>
+        <button id="btn-new-chat" type="button" class="btn btn-ghost">Nuevo Chat</button>
+        <button id="btn-toggle-keyboard" type="button" class="btn btn-ghost">Teclado</button>
+      </div>
+
+      <form id="manual-form" class="manual-prompt-row hidden">
+        <input id="manual-input" type="text" class="input-control" placeholder="Escribe una instrucción directa..." maxlength="8000">
+        <button type="submit" class="btn btn-primary">Enviar</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- VIEW 2: SEPARATED EXECUTION AUDIT & LOGS -->
+  <section id="view-audit" class="audit-container hidden" aria-label="Registro de auditoría y resultados finales">
+    <div class="audit-header">
+      <div>
+        <h2 style="font-size:1.2rem;font-weight:700;">Historial y Auditoría de Ejecuciones</h2>
+        <p style="font-size:0.84rem;color:var(--text-secondary);">Resultados finales persistidos en PostgreSQL al concluir cada operación.</p>
+      </div>
+      <div style="display:flex;gap:0.5rem;">
+        <span id="audit-count" class="badge badge-project tabular-nums">0 registros</span>
+        <button id="btn-refresh-logs" type="button" class="btn btn-ghost" style="padding:0.45rem 0.85rem;font-size:0.82rem;">Actualizar</button>
+      </div>
+    </div>
+
+    <div class="filter-grid">
+      <input id="filter-search" type="search" class="input-control" placeholder="Buscar por instrucción o resultado...">
+      <select id="filter-project" class="input-control">
+        <option value="">Todos los proyectos</option>
+      </select>
+      <select id="filter-status" class="input-control">
+        <option value="">Todos los estados</option>
+        <option value="COMPLETED">Completados</option>
+        <option value="ERROR">Con error</option>
+        <option value="CANCELLED">Cancelados</option>
+      </select>
+    </div>
+
+    <div id="audit-list" class="log-list"></div>
+  </section>
+
+  <!-- CONTEXT PICKER MODAL (ACTIVE CONVERSATIONS + LOCAL PROJECTS) -->
+  <div id="context-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Selector de conversaciones y proyectos">
+    <div class="sheet-panel">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <h3 style="font-size:1rem;font-weight:700;">Conversaciones y Proyectos Locales</h3>
+        <button id="btn-close-modal" type="button" class="btn btn-ghost" style="padding:0.35rem 0.7rem;font-size:0.8rem;">Cerrar</button>
+      </div>
+
+      <div class="sheet-tabs">
+        <button id="sheet-tab-convs" type="button" class="btn btn-primary" style="flex:1;padding:0.55rem;">Conversaciones Activas</button>
+        <button id="sheet-tab-projs" type="button" class="btn btn-ghost" style="flex:1;padding:0.55rem;">Proyectos Locales</button>
+      </div>
+
+      <input id="sheet-search" type="search" class="input-control" placeholder="Filtrar conversación o carpeta de proyecto...">
+
+      <div id="sheet-list" class="sheet-list"></div>
+    </div>
+  </div>
+
+  <script src="/static/js/voice_console.js"></script>
+</body>
+</html>
