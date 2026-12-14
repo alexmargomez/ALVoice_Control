@@ -197,6 +197,25 @@ html, body {
   border-color: #CBD5E1 !important;
 }
 
+.remember-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-bottom: 0.95rem;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: #334155;
+  cursor: pointer;
+  user-select: none;
+}
+
+.remember-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
 /* ======================== SHARED CONTROLS ======================== */
 .field-group {
   margin-bottom: 0.95rem;

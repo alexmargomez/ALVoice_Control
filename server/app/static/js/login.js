@@ -8,6 +8,7 @@
   const manualSecret = document.getElementById("mfa-manual-secret");
   const errorBox = document.getElementById("auth-error");
   const totpInput = document.getElementById("totp-code");
+  const rememberDeviceInput = document.getElementById("remember-device");
   const backBtn = document.getElementById("btn-back");
   const authSubtitle = document.getElementById("auth-subtitle");
 
@@ -127,6 +128,7 @@
         body: JSON.stringify({
           challenge_token: challengeToken,
           totp_code: totpInput.value.trim(),
+          remember_device: rememberDeviceInput ? rememberDeviceInput.checked : true,
         }),
       });
       const data = await resp.json();

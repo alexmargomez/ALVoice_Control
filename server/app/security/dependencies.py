@@ -1,6 +1,6 @@
 import hmac
-from datetime import datetime, timezone
-from fastapi import Depends, HTTPException, Request, WebSocket, status
+from datetime import datetime, timedelta, timezone
+from fastapi import Depends, HTTPException, Request, Response, WebSocket, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -61,6 +61,41 @@ def _resolve_active_session(db: Session, raw_token: str | None) -> UserSession |
     user_session.last_seen_at = now
     db.commit()
     return user_session
+
+
+def apply_session_cookies(
+    response: Response,
+    request: Request,
+    raw_session_token: str,
+    csrf_token: str,
+    max_age_seconds: int,
+) -> None:
+    settings = get_settings()
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    is_https = forwarded_proto == "https" or request.url.scheme == "https"
+    effective_secure = settings.cookie_secure and is_https
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=max_age_seconds)
+
+    response.set_cookie(
+        key=settings.session_cookie_name,
+        value=raw_session_token,
+        max_age=max_age_seconds,
+        expires=expires_at,
+        httponly=True,
+        secure=effective_secure,
+        samesite="lax",
+        path="/",
+    )
+    response.set_cookie(
+        key=settings.csrf_cookie_name,
+        value=csrf_token,
+        max_age=max_age_seconds,
+        expires=expires_at,
+        httponly=False,
+        secure=effective_secure,
+        samesite="lax",
+        path="/",
+    )
 
 
 def get_current_session(request: Request, db: Session = Depends(get_db)) -> UserSession:

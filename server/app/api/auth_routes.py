@@ -18,7 +18,7 @@ from app.security.crypto import (
     verify_password,
     verify_signed_challenge,
 )
-from app.security.dependencies import extract_client_ip, get_current_session
+from app.security.dependencies import apply_session_cookies, extract_client_ip, get_current_session
 from app.security.rate_limit import login_rate_limiter
 from app.security.totp import build_provisioning_uri, generate_totp_secret, render_qr_data_url, verify_totp_code
 
@@ -38,6 +38,7 @@ class LoginPayload(BaseModel):
 class VerifyMfaPayload(BaseModel):
     challenge_token: str = Field(min_length=16)
     totp_code: str = Field(min_length=6, max_length=8)
+    remember_device: bool = True
 
 
 @router.post("/bootstrap")
@@ -177,7 +178,8 @@ def login_step_two(payload: VerifyMfaPayload, request: Request, response: Respon
     raw_session_token = generate_opaque_token(32)
     csrf_token = generate_opaque_token(24)
     now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(hours=settings.session_ttl_hours)
+    ttl_hours = settings.persistent_session_days * 24 if payload.remember_device else settings.session_ttl_hours
+    expires_at = now + timedelta(hours=ttl_hours)
 
     new_session = UserSession(
         user_id=user.id,
@@ -193,32 +195,17 @@ def login_step_two(payload: VerifyMfaPayload, request: Request, response: Respon
     login_rate_limiter.reset(f"ip:{ip}")
     login_rate_limiter.reset(f"user:{user.username.lower()}")
     login_rate_limiter.reset(f"mfa:{ip}")
-    record_security_event(db, "LOGIN_SUCCESS", user.username, ip, f"MFA mode={mode}")
-
-    max_age = settings.session_ttl_hours * 3600
-    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-    is_https = forwarded_proto == "https" or request.url.scheme == "https"
-    effective_secure = settings.cookie_secure and is_https
-
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=raw_session_token,
-        max_age=max_age,
-        httponly=True,
-        secure=effective_secure,
-        samesite="strict",
-        path="/",
+    record_security_event(
+        db,
+        "LOGIN_SUCCESS",
+        user.username,
+        ip,
+        f"MFA mode={mode} remember={payload.remember_device}",
     )
-    response.set_cookie(
-        key=settings.csrf_cookie_name,
-        value=csrf_token,
-        max_age=max_age,
-        httponly=False,
-        secure=effective_secure,
-        samesite="strict",
-        path="/",
-    )
-    return {"authenticated": True, "username": user.username, "csrf_token": csrf_token}
+
+    max_age = ttl_hours * 3600
+    apply_session_cookies(response, request, raw_session_token, csrf_token, max_age)
+    return {"authenticated": True, "username": user.username, "csrf_token": csrf_token, "remember_device": payload.remember_device}
 
 
 @router.post("/logout")

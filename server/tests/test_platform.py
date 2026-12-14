@@ -499,3 +499,44 @@ def test_workstation_file_inspector_security_and_git_diff():
     assert result["repo_name"] == "ALVoice_Control"
     assert result["vcs"] == "git"
     assert any(ln["highlight"] for ln in result["lines"])
+
+
+def test_persistent_pwa_session_cookie_samesite_lax_and_remember_device():
+    create_or_update_admin("pwa_user", "StrongPass#2026!Secure", reset_mfa=True)
+    with TestClient(app) as client:
+        login_page = client.get("/login")
+        assert login_page.status_code == 200
+        assert 'id="remember-device"' in login_page.text
+
+        # Remember device = True (default 30 days)
+        r1 = client.post("/api/auth/login", json={"username": "pwa_user", "password": "StrongPass#2026!Secure"})
+        d1 = r1.json()
+        code = generate_current_totp(d1["manual_secret"])
+        r2 = client.post(
+            "/api/auth/verify-mfa",
+            json={"challenge_token": d1["challenge_token"], "totp_code": code, "remember_device": True},
+        )
+        assert r2.status_code == 200
+        set_cookies = r2.headers.get_list("set-cookie")
+        sid_cookie = next(c for c in set_cookies if c.startswith("alvoice_sid="))
+        assert "samesite=lax" in sid_cookie.lower()
+        assert "max-age=2592000" in sid_cookie.lower()
+        assert "expires=" in sid_cookie.lower()
+
+        pwa_launch = client.get("/?source=pwa", follow_redirects=False)
+        assert pwa_launch.status_code == 200
+
+        # Remember device = False (short 12h session)
+        with TestClient(app) as short_client:
+            s1 = short_client.post("/api/auth/login", json={"username": "pwa_user", "password": "StrongPass#2026!Secure"}).json()
+            s2 = short_client.post(
+                "/api/auth/verify-mfa",
+                json={
+                    "challenge_token": s1["challenge_token"],
+                    "totp_code": generate_current_totp(d1["manual_secret"]),
+                    "remember_device": False,
+                },
+            )
+            assert s2.status_code == 200
+            short_sid = next(c for c in s2.headers.get_list("set-cookie") if c.startswith("alvoice_sid="))
+            assert "max-age=43200" in short_sid.lower()

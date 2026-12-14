@@ -81,6 +81,10 @@
           <label for="totp-code">Código de verificación (6 dígitos)</label>
           <input id="totp-code" name="totp_code" type="text" inputmode="numeric" pattern="[0-9 ]{6,8}" maxlength="8" class="input-control tabular-nums" placeholder="000000" required>
         </div>
+        <label class="remember-row">
+          <input id="remember-device" type="checkbox" checked>
+          <span>Recordar este dispositivo (30 días sin pedir clave al reabrir)</span>
+        </label>
         <button id="btn-step2" type="submit" class="btn btn-primary btn-block">Verificar e Ingresar</button>
         <button id="btn-back" type="button" class="btn btn-ghost btn-block auth-back-btn">Volver</button>
       </form>
