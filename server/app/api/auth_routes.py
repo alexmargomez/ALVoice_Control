@@ -196,12 +196,16 @@ def login_step_two(payload: VerifyMfaPayload, request: Request, response: Respon
     record_security_event(db, "LOGIN_SUCCESS", user.username, ip, f"MFA mode={mode}")
 
     max_age = settings.session_ttl_hours * 3600
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    is_https = forwarded_proto == "https" or request.url.scheme == "https"
+    effective_secure = settings.cookie_secure and is_https
+
     response.set_cookie(
         key=settings.session_cookie_name,
         value=raw_session_token,
         max_age=max_age,
         httponly=True,
-        secure=settings.cookie_secure,
+        secure=effective_secure,
         samesite="strict",
         path="/",
     )
@@ -210,7 +214,7 @@ def login_step_two(payload: VerifyMfaPayload, request: Request, response: Respon
         value=csrf_token,
         max_age=max_age,
         httponly=False,
-        secure=settings.cookie_secure,
+        secure=effective_secure,
         samesite="strict",
         path="/",
     )
