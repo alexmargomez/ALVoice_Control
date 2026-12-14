@@ -6,18 +6,93 @@ from app.audit.service import record_execution_log, serialize_execution_log
 from app.bridge.client import BridgeUnavailableError, WorkstationBridgeClient, bridge_client
 from app.database import SessionLocal
 
+VOICE_HINT_SUFFIX = (
+    "\n\n[Modo conversación por voz activo: escribe tu respuesta completa normal en pantalla y añade al final "
+    "<resumen_voz>resumen hablado natural en 1 o 2 frases cortas, máximo 30 palabras, sin rutas, código ni tecnicismos</resumen_voz>]"
+)
+_RESUMEN_VOZ_RE = re.compile(r"<resumen_voz>([\s\S]*?)</resumen_voz>", re.IGNORECASE)
+_VOICE_HINT_RE = re.compile(r"\s*\[Modo conversación por voz activo:[\s\S]*?\]\s*", re.IGNORECASE)
 
-def build_spoken_summary(markdown_text: str, max_chars: int = 460) -> str:
-    if not markdown_text:
-        return "Ejecución completada sin texto adicional."
-    cleaned = re.sub(r"```[\s\S]*?```", " Se incluye un bloque de código en pantalla. ", markdown_text)
-    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+
+def _normalize_spoken_phrase(raw: str, max_chars: int = 210) -> str:
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw)
+    cleaned = re.sub(r"\(?#?L\d+(?:-L?\d+)?\)?", "", cleaned)
+    cleaned = re.sub(r"(?:/[\w.\-]+){2,}", "", cleaned)
     cleaned = re.sub(r"[#*`_>~|]+", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return "Listo, operación completada."
     if len(cleaned) <= max_chars:
         return cleaned
-    truncated = cleaned[:max_chars].rsplit(" ", 1)[0]
-    return f"{truncated}. El detalle completo quedó registrado en pantalla y en los logs."
+    truncated = cleaned[:max_chars].rsplit(" ", 1)[0].rstrip(".,;:")
+    return f"{truncated}."
+
+
+def strip_voice_metadata(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = _RESUMEN_VOZ_RE.sub("", text)
+    cleaned = _VOICE_HINT_RE.sub("", cleaned)
+    return cleaned.strip()
+
+
+def build_spoken_summary(markdown_text: str, max_chars: int = 185) -> str:
+    if not markdown_text:
+        return "Listo, operación completada."
+    tag_match = _RESUMEN_VOZ_RE.search(markdown_text)
+    if tag_match and tag_match.group(1).strip():
+        return _normalize_spoken_phrase(tag_match.group(1), max_chars=220)
+
+    cleaned = strip_voice_metadata(markdown_text)
+    cleaned = re.sub(r"```[\s\S]*?```", " ", cleaned)
+    cleaned = re.sub(r"(?m)^#{1,6}\s+.*$", " ", cleaned)
+    cleaned = re.sub(r"(?m)^\s*[-*]\s*`?(?:pytest|node --check|git\s+|npm\s+|\.venv/).*$", " ", cleaned)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+    cleaned = re.sub(r"\(?#?L\d+(?:-L?\d+)?\)?", "", cleaned)
+    cleaned = re.sub(r"(?:/[\w.\-]+){2,}", "", cleaned)
+    cleaned = re.sub(r"[#*`_>~|]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return "Listo, respuesta disponible en pantalla."
+
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
+    picked: list[str] = []
+    total_len = 0
+    for sentence in sentences[:2]:
+        candidate_len = total_len + (1 if picked else 0) + len(sentence)
+        if picked and candidate_len > max_chars:
+            break
+        picked.append(sentence)
+        total_len = candidate_len
+        if total_len >= 120:
+            break
+
+    concise = " ".join(picked) if picked else cleaned
+    return _normalize_spoken_phrase(concise, max_chars=max_chars)
+
+
+def split_written_and_spoken_response(raw_text: str) -> tuple[str, str]:
+    spoken = build_spoken_summary(raw_text)
+    written = strip_voice_metadata(raw_text) or "Acción completada en la estación de trabajo."
+    return written, spoken
+
+
+def sanitize_conversation_payload(detail: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(detail, dict):
+        return detail
+    copy_data = dict(detail)
+    if isinstance(copy_data.get("final_result"), str):
+        copy_data["final_result"] = strip_voice_metadata(copy_data["final_result"])
+    raw_msgs = copy_data.get("messages")
+    if isinstance(raw_msgs, list):
+        clean_msgs = []
+        for msg in raw_msgs:
+            if isinstance(msg, dict):
+                cleaned_text = strip_voice_metadata(str(msg.get("text") or ""))
+                if cleaned_text:
+                    clean_msgs.append({**msg, "text": cleaned_text})
+        copy_data["messages"] = clean_msgs
+    return copy_data
 
 
 class VoiceExecutionOrchestrator:
@@ -32,6 +107,7 @@ class VoiceExecutionOrchestrator:
         username: str,
         conversation_id: str = "",
         project_folder: str = "",
+        voice_reply: bool = False,
         emit: Callable[[dict[str, Any]], Awaitable[None]],
         cancel_event: asyncio.Event | None = None,
     ) -> dict[str, Any]:
@@ -41,6 +117,7 @@ class VoiceExecutionOrchestrator:
         resolved_conv_id = conversation_id.strip()
         resolved_project = project_folder.strip()
         conv_title = ""
+        outbound_prompt = f"{prompt}{VOICE_HINT_SUFFIX}" if voice_reply else prompt
 
         try:
             if resolved_conv_id:
@@ -49,9 +126,9 @@ class VoiceExecutionOrchestrator:
                 baseline_result = snapshot.get("final_result", "")
                 conv_title = snapshot.get("title", "")
                 resolved_project = resolved_project or snapshot.get("project_name", "")
-                await self.client.send_message(resolved_conv_id, prompt)
+                await self.client.send_message(resolved_conv_id, outbound_prompt)
             else:
-                created = await self.client.create_conversation(prompt=prompt, project_folder=resolved_project)
+                created = await self.client.create_conversation(prompt=outbound_prompt, project_folder=resolved_project)
                 resolved_conv_id = created["conversation_id"]
                 resolved_project = created.get("project_folder") or resolved_project
 
@@ -118,7 +195,8 @@ class VoiceExecutionOrchestrator:
                     if not progressed and idle_polls_after_submit < 4:
                         continue
 
-                    final_text = current_result or "Acción completada en la estación de trabajo."
+                    raw_final = current_result or "Acción completada en la estación de trabajo."
+                    final_text, spoken_text = split_written_and_spoken_response(raw_final)
                     files_affected = detail.get("files_affected", [])
                     with SessionLocal() as db:
                         log_row = record_execution_log(
@@ -142,7 +220,7 @@ class VoiceExecutionOrchestrator:
                             "conversation_title": conv_title,
                             "project_folder": resolved_project,
                             "final_result": final_text,
-                            "spoken_summary": build_spoken_summary(final_text),
+                            "spoken_summary": spoken_text,
                             "files_affected": files_affected,
                             "log": payload,
                         }

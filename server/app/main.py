@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.api.audit_routes import router as audit_router
 from app.api.auth_routes import router as auth_router
+from app.api.voice_routes import router as voice_router
 from app.api.workspace_routes import router as workspace_router
 from app.api.ws_routes import router as ws_router
 from app.config import get_settings
@@ -39,6 +40,7 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="stat
 app.include_router(auth_router)
 app.include_router(workspace_router)
 app.include_router(audit_router)
+app.include_router(voice_router)
 app.include_router(ws_router)
 
 

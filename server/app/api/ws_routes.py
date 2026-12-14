@@ -60,6 +60,7 @@ async def voice_websocket(websocket: WebSocket):
                 cancel_event = asyncio.Event()
                 conv_id = (msg.get("conversation_id") or "").strip()
                 proj_folder = (msg.get("project_folder") or "").strip()
+                voice_reply = bool(msg.get("voice_reply"))
 
                 active_task = asyncio.create_task(
                     voice_orchestrator.execute_turn(
@@ -67,6 +68,7 @@ async def voice_websocket(websocket: WebSocket):
                         username=username,
                         conversation_id=conv_id,
                         project_folder=proj_folder,
+                        voice_reply=voice_reply,
                         emit=safe_send,
                         cancel_event=cancel_event,
                     )

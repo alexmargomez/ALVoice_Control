@@ -15,6 +15,7 @@ from app.security.ssh_keys import (
     rotate_bridge_secret,
     sync_authorized_keys_file,
 )
+from app.voice.orchestrator import sanitize_conversation_payload
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
 
@@ -168,7 +169,8 @@ async def get_conversations(limit: int = 40, _: User = Depends(get_current_user)
 @router.get("/conversations/{conversation_id}")
 async def get_conversation(conversation_id: str, _: User = Depends(get_current_user)):
     try:
-        return await bridge_client.get_conversation(conversation_id)
+        detail = await bridge_client.get_conversation(conversation_id)
+        return sanitize_conversation_payload(detail)
     except BridgeUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 

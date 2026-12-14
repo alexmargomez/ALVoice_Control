@@ -2,7 +2,7 @@
 <html lang="es" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <meta name="has-ssh-key" content="{{ 'true' if has_ssh_key else 'false' }}">
   <meta name="theme-color" content="#0D0F14">
@@ -87,15 +87,24 @@
             </svg>
           </button>
 
+          <button id="btn-dictate-audio" type="button" class="round-action-btn dictate-btn" data-state="idle" aria-label="Enviar petición por audio" title="Enviar petición por audio">
+            <svg id="icon-dictate-mic" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" stroke="currentColor" stroke-width="2"/>
+              <path d="M19 11a7 7 0 0 1-14 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <svg id="icon-dictate-stop" class="hidden" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/>
+            </svg>
+          </button>
+
           <div class="mic-btn-wrap">
             <span id="mic-halo" class="mic-halo"></span>
-            <button id="btn-voice-toggle" type="button" class="round-action-btn mic-btn" data-state="idle" aria-label="Activar o pausar voz continua" title="Voz continua">
+            <button id="btn-voice-toggle" type="button" class="round-action-btn mic-btn" data-state="idle" aria-label="Activar o pausar escucha continua con respuesta de voz" title="Escucha continua (responde con voz)">
               <svg id="icon-mic-default" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" stroke="currentColor" stroke-width="2"/>
-                <path d="M19 11a7 7 0 0 1-14 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
               </svg>
               <svg id="icon-mic-active" class="hidden" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>
+                <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/>
               </svg>
             </button>
           </div>
