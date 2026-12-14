@@ -8,16 +8,20 @@ WORKDIR /srv/app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq5 curl \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd -r alvoice && useradd -r -g alvoice alvoice
+    && groupadd -g 10001 -r alvoice \
+    && useradd -u 10001 -r -g alvoice alvoice \
+    && mkdir -p /etc/alvoice-ssh \
+    && chown -R 10001:10001 /etc/alvoice-ssh \
+    && chmod 700 /etc/alvoice-ssh
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
-RUN chown -R alvoice:alvoice /srv/app
+RUN chown -R 10001:10001 /srv/app
 
-USER alvoice
+USER 10001:10001
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=127.0.0.1"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

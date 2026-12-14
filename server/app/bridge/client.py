@@ -3,7 +3,9 @@ import urllib.parse
 from typing import Any
 import httpx
 from app.config import get_settings
+from app.database import SessionLocal
 from app.security.crypto import sign_bridge_request
+from app.security.ssh_keys import get_or_create_bridge_secret
 
 
 class BridgeUnavailableError(RuntimeError):
@@ -14,12 +16,19 @@ class WorkstationBridgeClient:
     def __init__(self, base_url: str | None = None, shared_secret: str | None = None, timeout: float | None = None) -> None:
         settings = get_settings()
         self.base_url = (base_url or settings.bridge_upstream_url).rstrip("/")
-        self.shared_secret = shared_secret or settings.bridge_shared_secret
+        self._explicit_secret = shared_secret
         self.timeout = timeout or settings.bridge_timeout_seconds
+
+    def _resolve_secret(self) -> str:
+        if self._explicit_secret:
+            return self._explicit_secret
+        with SessionLocal() as db:
+            return get_or_create_bridge_secret(db)
 
     async def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         body_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else b""
-        ts, sig = sign_bridge_request(method, path, body_bytes, self.shared_secret)
+        secret = self._resolve_secret()
+        ts, sig = sign_bridge_request(method, path, body_bytes, secret)
         headers = {
             "X-Bridge-Timestamp": ts,
             "X-Bridge-Signature": sig,

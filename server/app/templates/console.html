@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="{{ csrf_token }}">
+  <meta name="has-ssh-key" content="{{ 'true' if has_ssh_key else 'false' }}">
   <title>{{ app_name }} · Consola de Voz Continua</title>
   <link rel="manifest" href="/static/manifest.json">
   <link rel="stylesheet" href="/static/css/app.css">
@@ -19,6 +20,7 @@
     </div>
     <nav class="topbar-nav" aria-label="Navegación principal">
       <button id="tab-voice" type="button" class="nav-tab active">Voz</button>
+      <button id="tab-ssh" type="button" class="nav-tab">Llave SSH</button>
       <button id="tab-audit" type="button" class="nav-tab">Logs</button>
       <button id="btn-theme" type="button" class="nav-tab" title="Alternar tema claro/oscuro">Tema</button>
       <button id="btn-logout" type="button" class="nav-tab" title="Cerrar sesión ({{ username }})">Salir</button>
@@ -28,11 +30,11 @@
   <!-- VIEW 1: MINIMALIST CONTINUOUS VOICE CONSOLE -->
   <main id="view-voice" class="voice-stage">
     <button id="btn-open-context" type="button" class="context-selector-bar" aria-label="Seleccionar conversación o proyecto">
-      <div class="context-meta" style="text-align:left;">
+      <div class="context-meta">
         <div id="active-context-kind" class="context-label">Conversación Nueva</div>
         <div id="active-context-title" class="context-title">Toca para elegir chat existente o proyecto local</div>
       </div>
-      <span class="btn btn-ghost" style="padding:0.4rem 0.7rem;font-size:0.78rem;">Cambiar</span>
+      <span class="btn btn-ghost btn-compact">Cambiar</span>
     </button>
 
     <section class="orb-zone" aria-live="polite">
@@ -40,15 +42,15 @@
         <div id="orb-ring-outer" class="orb-ring orb-ring-outer"></div>
         <div id="orb-ring-inner" class="orb-ring"></div>
         <button id="btn-orb" type="button" class="orb-core" data-state="idle" aria-label="Iniciar o pausar conversación continua">
-          <span id="orb-icon" style="font-size:1.75rem;line-height:1;">●</span>
-          <span id="orb-caption" style="font-size:0.78rem;font-weight:700;letter-spacing:0.03em;">INICIAR VOZ</span>
+          <span id="orb-icon" class="orb-icon-dot">●</span>
+          <span id="orb-caption" class="orb-caption-text">INICIAR VOZ</span>
         </button>
       </div>
       <h2 id="voice-heading" class="voice-state-heading">Conversación continua en espera</h2>
       <p id="voice-subtitle" class="voice-state-sub">Toca el núcleo central para mantener el micrófono abierto y hablar sin usar las manos.</p>
     </section>
 
-    <div style="width:100%;">
+    <div class="voice-bottom-stack">
       <section class="live-card">
         <div id="live-card-label" class="live-card-label">Actividad Reciente</div>
         <div id="live-card-body" class="live-card-body">Selecciona una conversación activa o un proyecto y habla con naturalidad.</div>
@@ -68,16 +70,87 @@
     </div>
   </main>
 
-  <!-- VIEW 2: SEPARATED EXECUTION AUDIT & LOGS -->
+  <!-- VIEW 2: LARGE VISUAL SSH PUBLIC KEY & TUNNEL PAIRING -->
+  <section id="view-ssh" class="ssh-container hidden" aria-label="Configuración visual de llave pública SSH y túnel">
+    <div class="ssh-hero-banner">
+      <div>
+        <span class="ssh-step-pill">Vinculación Visual del Túnel SSH Inverso</span>
+        <h2 class="ssh-hero-title">Pega la llave pública SSH de tu estación local</h2>
+        <p class="ssh-hero-sub">
+          Ejecuta <code>bash workstation/setup_workstation.sh</code> en tu computador local, copia la llave pública generada (<code>~/.ssh/alvoice_tunnel_ed25519.pub</code>) y pégala en el panel inferior. El servidor la validará e instalará automáticamente en el contenedor aislado de túnel con permisos restringidos.
+        </p>
+      </div>
+      <button id="btn-go-voice" type="button" class="btn btn-primary hidden">Ir a Consola de Voz</button>
+    </div>
+
+    <div id="ssh-feedback" class="ssh-feedback hidden" role="status"></div>
+
+    <div class="ssh-grid">
+      <article class="ssh-panel ssh-panel-primary">
+        <h3 class="ssh-panel-title">1. Registrar Llave Pública de la Estación</h3>
+        <form id="ssh-key-form" autocomplete="off">
+          <div class="field-group">
+            <label for="ssh-key-label" class="ssh-field-label">Nombre identificador del equipo (opcional)</label>
+            <input id="ssh-key-label" type="text" maxlength="100" class="input-control ssh-input" placeholder="Ej. Estación Principal Linux">
+          </div>
+
+          <div class="field-group">
+            <label for="ssh-pubkey-input" class="ssh-field-label">Llave pública OpenSSH (<code>ssh-ed25519</code> / <code>ssh-rsa</code> / <code>ecdsa</code>)</label>
+            <textarea
+              id="ssh-pubkey-input"
+              rows="7"
+              class="input-control ssh-textarea"
+              placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... alvoice-workstation-tunnel"
+              required
+            ></textarea>
+          </div>
+
+          <div class="ssh-actions-row">
+            <button id="btn-save-ssh-key" type="submit" class="btn btn-primary">Guardar y Autorizar Llave Pública</button>
+          </div>
+        </form>
+      </article>
+
+      <article class="ssh-panel">
+        <div class="ssh-panel-head">
+          <h3 class="ssh-panel-title">2. Configuración para la Estación (<code>workstation.env</code>)</h3>
+          <span class="badge badge-project tabular-nums" id="ssh-port-badge">Puerto 2224</span>
+        </div>
+        <p class="ssh-panel-desc">
+          Copia este bloque directamente en <code>~/.config/alvoice/workstation.env</code> dentro de tu equipo local y ajusta únicamente <code>WORKSTATION_REPOSITORIES_ROOT</code> con la carpeta de tus proyectos:
+        </p>
+
+        <pre id="ssh-env-preview" class="ssh-code-block">Cargando parámetros del servidor...</pre>
+
+        <div class="ssh-actions-row">
+          <button id="btn-copy-env" type="button" class="btn btn-primary">Copiar workstation.env</button>
+          <button id="btn-rotate-secret" type="button" class="btn btn-ghost">Regenerar Clave HMAC</button>
+        </div>
+      </article>
+    </div>
+
+    <article class="ssh-panel ssh-keys-card">
+      <div class="ssh-panel-head">
+        <div>
+          <h3 class="ssh-panel-title">Estaciones Autorizadas en el Servidor</h3>
+          <p class="ssh-panel-desc">Cada llave registrada queda restringida exclusivamente a reenvío TCP local sin consola interactiva.</p>
+        </div>
+        <span id="ssh-keys-count" class="badge badge-completed tabular-nums">0 llaves activas</span>
+      </div>
+      <div id="ssh-keys-list" class="log-list"></div>
+    </article>
+  </section>
+
+  <!-- VIEW 3: SEPARATED EXECUTION AUDIT & LOGS -->
   <section id="view-audit" class="audit-container hidden" aria-label="Registro de auditoría y resultados finales">
     <div class="audit-header">
       <div>
-        <h2 style="font-size:1.2rem;font-weight:700;">Historial y Auditoría de Ejecuciones</h2>
-        <p style="font-size:0.84rem;color:var(--text-secondary);">Resultados finales persistidos en PostgreSQL al concluir cada operación.</p>
+        <h2 class="section-heading">Historial y Auditoría de Ejecuciones</h2>
+        <p class="section-sub">Resultados finales persistidos en PostgreSQL al concluir cada operación.</p>
       </div>
-      <div style="display:flex;gap:0.5rem;">
+      <div class="audit-header-actions">
         <span id="audit-count" class="badge badge-project tabular-nums">0 registros</span>
-        <button id="btn-refresh-logs" type="button" class="btn btn-ghost" style="padding:0.45rem 0.85rem;font-size:0.82rem;">Actualizar</button>
+        <button id="btn-refresh-logs" type="button" class="btn btn-ghost btn-compact">Actualizar</button>
       </div>
     </div>
 
@@ -100,14 +173,14 @@
   <!-- CONTEXT PICKER MODAL (ACTIVE CONVERSATIONS + LOCAL PROJECTS) -->
   <div id="context-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Selector de conversaciones y proyectos">
     <div class="sheet-panel">
-      <div style="display:flex;align-items:center;justify-content:space-between;">
-        <h3 style="font-size:1rem;font-weight:700;">Conversaciones y Proyectos Locales</h3>
-        <button id="btn-close-modal" type="button" class="btn btn-ghost" style="padding:0.35rem 0.7rem;font-size:0.8rem;">Cerrar</button>
+      <div class="sheet-header">
+        <h3 class="sheet-title">Conversaciones y Proyectos Locales</h3>
+        <button id="btn-close-modal" type="button" class="btn btn-ghost btn-compact">Cerrar</button>
       </div>
 
       <div class="sheet-tabs">
-        <button id="sheet-tab-convs" type="button" class="btn btn-primary" style="flex:1;padding:0.55rem;">Conversaciones Activas</button>
-        <button id="sheet-tab-projs" type="button" class="btn btn-ghost" style="flex:1;padding:0.55rem;">Proyectos Locales</button>
+        <button id="sheet-tab-convs" type="button" class="btn btn-primary sheet-tab-btn">Conversaciones Activas</button>
+        <button id="sheet-tab-projs" type="button" class="btn btn-ghost sheet-tab-btn">Proyectos Locales</button>
       </div>
 
       <input id="sheet-search" type="search" class="input-control" placeholder="Filtrar conversación o carpeta de proyecto...">

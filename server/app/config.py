@@ -24,9 +24,13 @@ class Settings(BaseSettings):
     login_window_seconds: int = 600
     account_lockout_minutes: int = 15
 
-    bridge_upstream_url: str = "http://127.0.0.1:19443"
-    bridge_shared_secret: str = "change-this-bridge-hmac-secret-in-production"
+    bridge_upstream_url: str = "http://tunnel:19443"
+    bridge_shared_secret: str = ""
     bridge_timeout_seconds: float = 30.0
+
+    authorized_keys_path: str = "/etc/alvoice-ssh/authorized_keys"
+    tunnel_public_ssh_port: int = 2224
+    tunnel_ssh_user: str = "alvoice_tunnel"
 
     voice_provider_api_key: str = ""
 

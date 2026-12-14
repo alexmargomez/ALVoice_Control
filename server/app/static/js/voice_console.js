@@ -1,10 +1,13 @@
 (() => {
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
+  const initialHasSshKey = document.querySelector('meta[name="has-ssh-key"]')?.content === "true";
 
   // Topbar & Navigation
   const tabVoice = document.getElementById("tab-voice");
+  const tabSsh = document.getElementById("tab-ssh");
   const tabAudit = document.getElementById("tab-audit");
   const viewVoice = document.getElementById("view-voice");
+  const viewSsh = document.getElementById("view-ssh");
   const viewAudit = document.getElementById("view-audit");
   const btnTheme = document.getElementById("btn-theme");
   const btnLogout = document.getElementById("btn-logout");
@@ -26,6 +29,20 @@
   const btnToggleKeyboard = document.getElementById("btn-toggle-keyboard");
   const manualForm = document.getElementById("manual-form");
   const manualInput = document.getElementById("manual-input");
+
+  // SSH Visual Pairing Elements
+  const sshKeyForm = document.getElementById("ssh-key-form");
+  const sshKeyLabel = document.getElementById("ssh-key-label");
+  const sshPubkeyInput = document.getElementById("ssh-pubkey-input");
+  const btnSaveSshKey = document.getElementById("btn-save-ssh-key");
+  const sshFeedback = document.getElementById("ssh-feedback");
+  const sshEnvPreview = document.getElementById("ssh-env-preview");
+  const sshPortBadge = document.getElementById("ssh-port-badge");
+  const btnCopyEnv = document.getElementById("btn-copy-env");
+  const btnRotateSecret = document.getElementById("btn-rotate-secret");
+  const sshKeysCount = document.getElementById("ssh-keys-count");
+  const sshKeysList = document.getElementById("ssh-keys-list");
+  const btnGoVoice = document.getElementById("btn-go-voice");
 
   // Active Context Bar & Modal
   const btnOpenContext = document.getElementById("btn-open-context");
@@ -57,6 +74,7 @@
   let sheetMode = "conversations";
   let cachedConversations = [];
   let cachedProjects = [];
+  let latestSshConfig = null;
 
   // Speech & WebAudio State
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -76,22 +94,25 @@
   });
 
   function switchMainView(target) {
+    viewVoice.classList.toggle("hidden", target !== "voice");
+    viewSsh.classList.toggle("hidden", target !== "ssh");
+    viewAudit.classList.toggle("hidden", target !== "audit");
+
+    tabVoice.classList.toggle("active", target === "voice");
+    tabSsh.classList.toggle("active", target === "ssh");
+    tabAudit.classList.toggle("active", target === "audit");
+
     if (target === "audit") {
-      viewVoice.classList.add("hidden");
-      viewAudit.classList.remove("hidden");
-      tabVoice.classList.remove("active");
-      tabAudit.classList.add("active");
       loadAuditLogs();
-    } else {
-      viewAudit.classList.add("hidden");
-      viewVoice.classList.remove("hidden");
-      tabAudit.classList.remove("active");
-      tabVoice.classList.add("active");
+    } else if (target === "ssh") {
+      loadSshConfiguration();
     }
   }
 
   tabVoice.addEventListener("click", () => switchMainView("voice"));
+  tabSsh.addEventListener("click", () => switchMainView("ssh"));
   tabAudit.addEventListener("click", () => switchMainView("audit"));
+  btnGoVoice.addEventListener("click", () => switchMainView("voice"));
 
   btnLogout.addEventListener("click", async () => {
     stopContinuousVoice();
@@ -100,6 +121,171 @@
       headers: { "X-CSRF-Token": csrfToken },
     });
     window.location.replace("/login");
+  });
+
+  function showSshFeedback(message, isError = false) {
+    sshFeedback.textContent = message;
+    sshFeedback.className = isError ? "ssh-feedback ssh-feedback-error" : "ssh-feedback ssh-feedback-ok";
+    sshFeedback.classList.remove("hidden");
+  }
+
+  function buildWorkstationEnvBlock(cfg) {
+    return [
+      "WORKSTATION_BIND_HOST=127.0.0.1",
+      "WORKSTATION_BIND_PORT=19443",
+      `BRIDGE_SHARED_SECRET=${cfg.bridge_shared_secret}`,
+      "WORKSTATION_DAEMON_DIR=~/.gemini/antigravity/daemon",
+      "WORKSTATION_PROJECTS_META_DIR=~/.gemini/config/projects",
+      "WORKSTATION_REPOSITORIES_ROOT=/srv/projects",
+      `REMOTE_SSH_HOST=${cfg.ssh_host}`,
+      `REMOTE_SSH_PORT=${cfg.ssh_port}`,
+      `REMOTE_SSH_USER=${cfg.ssh_user}`,
+    ].join("\n");
+  }
+
+  async function loadSshConfiguration() {
+    try {
+      const resp = await fetch("/api/workspace/ssh-config");
+      if (resp.status === 401) {
+        window.location.replace("/login");
+        return;
+      }
+      if (!resp.ok) return;
+      const data = await resp.json();
+      latestSshConfig = data;
+      sshPortBadge.textContent = `Puerto ${data.ssh_port}`;
+      sshEnvPreview.textContent = buildWorkstationEnvBlock(data);
+
+      const keys = data.keys || [];
+      sshKeysCount.textContent = `${keys.length} ${keys.length === 1 ? "llave activa" : "llaves activas"}`;
+      btnGoVoice.classList.toggle("hidden", keys.length === 0);
+      tabSsh.classList.toggle("nav-tab-alert", keys.length === 0);
+
+      sshKeysList.innerHTML = "";
+      if (!keys.length) {
+        const empty = document.createElement("div");
+        empty.className = "log-card";
+        empty.textContent = "Aún no hay ninguna llave pública registrada. Pega tu llave arriba para habilitar el túnel inverso.";
+        sshKeysList.appendChild(empty);
+        return;
+      }
+
+      keys.forEach((k) => {
+        const row = document.createElement("div");
+        row.className = "ssh-key-item";
+
+        const info = document.createElement("div");
+        info.className = "ssh-key-meta";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "ssh-key-title-row";
+
+        const nameEl = document.createElement("strong");
+        nameEl.textContent = k.label;
+        const typeBadge = document.createElement("span");
+        typeBadge.className = "badge badge-project";
+        typeBadge.textContent = k.key_type;
+
+        titleRow.appendChild(nameEl);
+        titleRow.appendChild(typeBadge);
+
+        const fpEl = document.createElement("div");
+        fpEl.className = "ssh-key-fp tabular-nums";
+        fpEl.textContent = `${k.fingerprint} · ${k.key_preview}`;
+
+        const subEl = document.createElement("div");
+        subEl.className = "ssh-key-sub";
+        const dt = k.created_at ? new Date(k.created_at).toLocaleString() : "";
+        subEl.textContent = `Autorizada por ${k.created_by}${dt ? " · " + dt : ""}`;
+
+        info.appendChild(titleRow);
+        info.appendChild(fpEl);
+        info.appendChild(subEl);
+
+        const revokeBtn = document.createElement("button");
+        revokeBtn.type = "button";
+        revokeBtn.className = "btn btn-danger btn-compact";
+        revokeBtn.textContent = "Revocar";
+        revokeBtn.addEventListener("click", async () => {
+          const delResp = await fetch(`/api/workspace/ssh-keys/${encodeURIComponent(k.id)}`, {
+            method: "DELETE",
+            headers: { "X-CSRF-Token": csrfToken },
+          });
+          if (delResp.ok) {
+            showSshFeedback(`Llave "${k.label}" revocada del servidor.`);
+            await loadSshConfiguration();
+            refreshWorkstationStatus();
+          }
+        });
+
+        row.appendChild(info);
+        row.appendChild(revokeBtn);
+        sshKeysList.appendChild(row);
+      });
+    } catch {
+      showSshFeedback("No fue posible consultar la configuración SSH del servidor.", true);
+    }
+  }
+
+  sshKeyForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const publicKey = sshPubkeyInput.value.trim();
+    const label = sshKeyLabel.value.trim();
+    if (!publicKey) return;
+
+    btnSaveSshKey.disabled = true;
+    try {
+      const resp = await fetch("/api/workspace/ssh-keys", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ public_key: publicKey, label }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showSshFeedback(data.detail || "La llave pública no tiene un formato OpenSSH válido.", true);
+        return;
+      }
+      sshPubkeyInput.value = "";
+      sshKeyLabel.value = "";
+      showSshFeedback(
+        `Llave pública autorizada e instalada automáticamente (${data.key.fingerprint}). Ya puedes iniciar el servicio alvoice-tunnel en tu estación local.`
+      );
+      await loadSshConfiguration();
+      refreshWorkstationStatus();
+    } catch {
+      showSshFeedback("Error de red al guardar la llave pública.", true);
+    } finally {
+      btnSaveSshKey.disabled = false;
+    }
+  });
+
+  btnCopyEnv.addEventListener("click", async () => {
+    if (!latestSshConfig) return;
+    try {
+      await navigator.clipboard.writeText(buildWorkstationEnvBlock(latestSshConfig));
+      showSshFeedback("Bloque workstation.env copiado al portapapeles.");
+    } catch {
+      showSshFeedback("Selecciona y copia manualmente el bloque workstation.env.", true);
+    }
+  });
+
+  btnRotateSecret.addEventListener("click", async () => {
+    btnRotateSecret.disabled = true;
+    try {
+      const resp = await fetch("/api/workspace/rotate-bridge-secret", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken },
+      });
+      if (resp.ok) {
+        await loadSshConfiguration();
+        showSshFeedback("Nueva clave compartida HMAC generada. Actualiza workstation.env en tu estación local.");
+      }
+    } finally {
+      btnRotateSecret.disabled = false;
+    }
   });
 
   function updateContextBanner() {
@@ -456,9 +642,13 @@
         return;
       }
       const data = await resp.json();
+      tabSsh.classList.toggle("nav-tab-alert", !data.has_authorized_keys);
       if (data.online) {
         tunnelDot.className = "status-dot online";
         tunnelLabel.textContent = `Estación en línea · ${data.latency_ms} ms`;
+      } else if (!data.has_authorized_keys) {
+        tunnelDot.className = "status-dot offline";
+        tunnelLabel.textContent = "Falta llave SSH";
       } else {
         tunnelDot.className = "status-dot offline";
         tunnelLabel.textContent = "Túnel desconectado";
@@ -582,15 +772,15 @@
 
   sheetTabConvs.addEventListener("click", () => {
     sheetMode = "conversations";
-    sheetTabConvs.className = "btn btn-primary";
-    sheetTabProjs.className = "btn btn-ghost";
+    sheetTabConvs.className = "btn btn-primary sheet-tab-btn";
+    sheetTabProjs.className = "btn btn-ghost sheet-tab-btn";
     renderSheetItems();
   });
 
   sheetTabProjs.addEventListener("click", () => {
     sheetMode = "projects";
-    sheetTabProjs.className = "btn btn-primary";
-    sheetTabConvs.className = "btn btn-ghost";
+    sheetTabProjs.className = "btn btn-primary sheet-tab-btn";
+    sheetTabConvs.className = "btn btn-ghost sheet-tab-btn";
     renderSheetItems();
   });
 
@@ -636,10 +826,7 @@
       top.className = "log-card-top";
 
       const badges = document.createElement("div");
-      badges.style.display = "flex";
-      badges.style.gap = "0.45rem";
-      badges.style.flexWrap = "wrap";
-      badges.style.alignItems = "center";
+      badges.className = "log-badges-row";
 
       const stBadge = document.createElement("span");
       const stLower = (item.status || "COMPLETED").toLowerCase();
@@ -655,14 +842,12 @@
       }
 
       const titleSpan = document.createElement("strong");
-      titleSpan.style.fontSize = "0.88rem";
+      titleSpan.className = "log-title-strong";
       titleSpan.textContent = item.conversation_title || item.conversation_id;
       badges.appendChild(titleSpan);
 
       const metaRight = document.createElement("div");
-      metaRight.className = "tabular-nums";
-      metaRight.style.fontSize = "0.78rem";
-      metaRight.style.color = "var(--text-muted)";
+      metaRight.className = "log-meta-right tabular-nums";
       const dt = item.finished_at ? new Date(item.finished_at).toLocaleString() : "";
       const secs = ((item.duration_ms || 0) / 1000).toFixed(1);
       metaRight.textContent = `${dt} · ${secs}s`;
@@ -691,12 +876,10 @@
 
       if (item.conversation_id && item.conversation_id !== "unassigned") {
         const actionsDiv = document.createElement("div");
-        actionsDiv.style.marginTop = "0.65rem";
+        actionsDiv.className = "log-actions-row";
         const resumeBtn = document.createElement("button");
         resumeBtn.type = "button";
-        resumeBtn.className = "btn btn-ghost";
-        resumeBtn.style.padding = "0.38rem 0.75rem";
-        resumeBtn.style.fontSize = "0.78rem";
+        resumeBtn.className = "btn btn-ghost btn-compact";
         resumeBtn.textContent = "Retomar conversación por voz";
         resumeBtn.addEventListener("click", () => {
           activeConversationId = item.conversation_id;
@@ -727,4 +910,8 @@
   connectWebSocket();
   refreshWorkstationStatus();
   setInterval(refreshWorkstationStatus, 15000);
+
+  if (!initialHasSshKey) {
+    switchMainView("ssh");
+  }
 })();

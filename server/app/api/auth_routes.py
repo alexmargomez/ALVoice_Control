@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from app.audit.service import record_security_event
 from app.config import get_settings
@@ -25,6 +25,11 @@ from app.security.totp import build_provisioning_uri, generate_totp_secret, rend
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
+class BootstrapAdminPayload(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=12, max_length=256)
+
+
 class LoginPayload(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=256)
@@ -33,6 +38,36 @@ class LoginPayload(BaseModel):
 class VerifyMfaPayload(BaseModel):
     challenge_token: str = Field(min_length=16)
     totp_code: str = Field(min_length=6, max_length=8)
+
+
+@router.post("/bootstrap")
+def bootstrap_first_admin(payload: BootstrapAdminPayload, request: Request, db: Session = Depends(get_db)):
+    settings = get_settings()
+    ip = extract_client_ip(request)
+    existing_count = db.execute(select(func.count(User.id))).scalar_one()
+    if existing_count > 0:
+        record_security_event(db, "BOOTSTRAP_REJECTED", payload.username.strip(), ip, "Users already initialized")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Initial setup is already completed.")
+
+    uname = payload.username.strip()
+    user = User(username=uname, password_hash=hash_password(payload.password), mfa_enabled=False, is_active=True)
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    record_security_event(db, "ADMIN_BOOTSTRAPPED", uname, ip, "Initial administrator created via web setup")
+
+    fresh_secret = generate_totp_secret()
+    challenge = create_signed_challenge(
+        {"uid": user.id, "mode": "enroll", "secret_enc": encrypt_secret(fresh_secret)},
+        ttl_seconds=settings.mfa_challenge_ttl_seconds,
+    )
+    uri = build_provisioning_uri(fresh_secret, user.username, settings.app_name)
+    return {
+        "step": "enroll_mfa",
+        "challenge_token": challenge,
+        "qr_data_url": render_qr_data_url(uri),
+        "manual_secret": fresh_secret,
+    }
 
 
 @router.post("/login")
