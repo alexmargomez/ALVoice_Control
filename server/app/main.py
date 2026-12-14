@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -14,7 +15,7 @@ from app.api.ws_routes import router as ws_router
 from app.config import get_settings
 from app.database import SessionLocal, get_db, init_db
 from app.models import AuthorizedSshKey, User
-from app.security.dependencies import SecurityHeadersMiddleware, _resolve_active_session
+from app.security.dependencies import SecurityHeadersMiddleware, _resolve_active_session, apply_session_cookies
 from app.security.ssh_keys import get_or_create_bridge_secret, sync_authorized_keys_file
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -68,11 +69,13 @@ def login_page(request: Request, db: Session = Depends(get_db)):
     if _resolve_active_session(db, raw_token):
         return RedirectResponse(url="/", status_code=302)
     needs_bootstrap = db.execute(select(func.count(User.id))).scalar_one() == 0
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request,
         "login.html",
         {"app_name": settings.app_name, "needs_bootstrap": needs_bootstrap},
     )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -81,9 +84,23 @@ def console_page(request: Request, db: Session = Depends(get_db)):
     raw_token = request.cookies.get(settings.session_cookie_name)
     session = _resolve_active_session(db, raw_token)
     if not session:
-        return RedirectResponse(url="/login", status_code=302)
+        redir = RedirectResponse(url="/login", status_code=302)
+        redir.headers["Cache-Control"] = "no-store"
+        return redir
+
+    # Sliding renewal for persistent device sessions when reopening the app/PWA
+    now = datetime.now(timezone.utc)
+    exp = session.expires_at if session.expires_at.tzinfo else session.expires_at.replace(tzinfo=timezone.utc)
+    created = session.created_at if session.created_at.tzinfo else session.created_at.replace(tzinfo=timezone.utc)
+    total_span = exp - created
+    should_renew = raw_token and total_span > timedelta(hours=24) and (exp - now) < timedelta(days=max(1, settings.persistent_session_days // 2))
+    if should_renew:
+        new_max_age = settings.persistent_session_days * 24 * 3600
+        session.expires_at = now + timedelta(seconds=new_max_age)
+        db.commit()
+
     has_ssh_key = db.execute(select(AuthorizedSshKey.id).limit(1)).scalars().first() is not None
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request,
         "console.html",
         {
@@ -94,3 +111,7 @@ def console_page(request: Request, db: Session = Depends(get_db)):
             "cloud_voice_enabled": bool(settings.voice_provider_api_key.strip()),
         },
     )
+    resp.headers["Cache-Control"] = "no-store"
+    if should_renew:
+        apply_session_cookies(resp, request, raw_token, session.csrf_token, settings.persistent_session_days * 24 * 3600)
+    return resp

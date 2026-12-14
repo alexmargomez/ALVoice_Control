@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     session_cookie_name: str = "alvoice_sid"
     csrf_cookie_name: str = "alvoice_csrf"
     session_ttl_hours: int = 12
+    persistent_session_days: int = 30
     mfa_challenge_ttl_seconds: int = 300
     allowed_origins: str = ""
 
@@ -87,6 +88,11 @@ class Settings(BaseSettings):
     @classmethod
     def validate_ttl(cls, value: int) -> int:
         return max(1, min(value, 168))
+
+    @field_validator("persistent_session_days")
+    @classmethod
+    def validate_persistent_days(cls, value: int) -> int:
+        return max(1, min(value, 90))
 
 
 @lru_cache(maxsize=1)

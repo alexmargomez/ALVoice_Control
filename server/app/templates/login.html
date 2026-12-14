@@ -11,7 +11,7 @@
   <link rel="manifest" href="/static/manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/app.css?v=11">
 </head>
 <body>
   <main class="auth-shell">
@@ -81,11 +81,15 @@
           <label for="totp-code">Código de verificación (6 dígitos)</label>
           <input id="totp-code" name="totp_code" type="text" inputmode="numeric" pattern="[0-9 ]{6,8}" maxlength="8" class="input-control tabular-nums" placeholder="000000" required>
         </div>
+        <label class="remember-row">
+          <input id="remember-device" type="checkbox" checked>
+          <span>Recordar este dispositivo (30 días sin pedir clave al reabrir)</span>
+        </label>
         <button id="btn-step2" type="submit" class="btn btn-primary btn-block">Verificar e Ingresar</button>
         <button id="btn-back" type="button" class="btn btn-ghost btn-block auth-back-btn">Volver</button>
       </form>
     </section>
   </main>
-  <script src="/static/js/login.js"></script>
+  <script src="/static/js/login.js?v=11"></script>
 </body>
 </html>
