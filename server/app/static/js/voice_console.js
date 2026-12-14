@@ -15,9 +15,19 @@
   const navGoVoice = document.getElementById("nav-go-voice");
   const navGoAudit = document.getElementById("nav-go-audit");
   const navGoSsh = document.getElementById("nav-go-ssh");
+  const navInstallApp = document.getElementById("nav-install-app");
+  const menuInstallBadge = document.getElementById("menu-install-badge");
   const btnTheme = document.getElementById("btn-theme");
   const themeLabel = document.getElementById("theme-label");
   const btnLogout = document.getElementById("btn-logout");
+
+  // Install PWA Modal Elements
+  const installModal = document.getElementById("install-modal");
+  const btnCloseInstall = document.getElementById("btn-close-install");
+  const installAlreadyBox = document.getElementById("install-already-box");
+  const installActionArea = document.getElementById("install-action-area");
+  const btnTriggerPwaInstall = document.getElementById("btn-trigger-pwa-install");
+  const installFeedback = document.getElementById("install-feedback");
 
   // Main Views
   const viewVoice = document.getElementById("view-voice");
@@ -87,6 +97,8 @@
   let cachedProjects = [];
   let latestSshConfig = null;
   let workingRowEl = null;
+  let deferredInstallPrompt = null;
+  let wakeLockSentinel = null;
 
   // Speech & WebAudio
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -725,6 +737,30 @@
     return rec;
   }
 
+  async function acquireWakeLock() {
+    if (!("wakeLock" in navigator) || wakeLockSentinel) return;
+    try {
+      wakeLockSentinel = await navigator.wakeLock.request("screen");
+      wakeLockSentinel.addEventListener("release", () => {
+        wakeLockSentinel = null;
+      });
+    } catch {}
+  }
+
+  async function releaseWakeLock() {
+    if (!wakeLockSentinel) return;
+    try {
+      await wakeLockSentinel.release();
+    } catch {}
+    wakeLockSentinel = null;
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && continuousMode) {
+      acquireWakeLock();
+    }
+  });
+
   async function startContinuousVoice() {
     if (!SpeechRecognition) {
       voiceLiveBar.classList.remove("hidden");
@@ -738,6 +774,7 @@
     }
     continuousMode = true;
     if (!recognition) recognition = initSpeechRecognition();
+    await acquireWakeLock();
     await startAcousticVisualizer();
     setVoiceUiState("listening", "Escuchando continuamente...");
     try { recognition.start(); } catch {}
@@ -751,6 +788,7 @@
       try { recognition.stop(); } catch {}
     }
     stopAcousticVisualizer();
+    releaseWakeLock();
     setVoiceUiState(isWorking ? "working" : "idle");
   }
 
@@ -1212,6 +1250,87 @@
     filterSearch._t = setTimeout(loadAuditLogs, 280);
   });
 
+  // PWA Service Worker & 1-Tap Install Flow
+  function isRunningStandalone() {
+    return Boolean(
+      (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+      window.navigator.standalone
+    );
+  }
+
+  function syncPwaInstallUi() {
+    const standalone = isRunningStandalone();
+    const canPrompt = Boolean(deferredInstallPrompt);
+
+    if (menuInstallBadge) {
+      menuInstallBadge.textContent = standalone ? "Instalada" : canPrompt ? "1 toque" : "App";
+      menuInstallBadge.className = standalone ? "badge badge-completed" : "badge badge-project";
+    }
+    if (installAlreadyBox && installActionArea) {
+      installAlreadyBox.classList.toggle("hidden", !standalone);
+      installActionArea.classList.toggle("hidden", standalone);
+    }
+    if (btnTriggerPwaInstall) {
+      btnTriggerPwaInstall.classList.toggle("hidden", !canPrompt);
+    }
+  }
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    });
+  }
+
+  window.addEventListener("beforeinstallprompt", (ev) => {
+    ev.preventDefault();
+    deferredInstallPrompt = ev;
+    syncPwaInstallUi();
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    if (installFeedback) {
+      installFeedback.textContent = "Aplicación instalada exitosamente en tu dispositivo.";
+      installFeedback.classList.remove("hidden");
+    }
+    syncPwaInstallUi();
+  });
+
+  if (navInstallApp) {
+    navInstallApp.addEventListener("click", () => {
+      closeDrawer();
+      if (installFeedback) installFeedback.classList.add("hidden");
+      syncPwaInstallUi();
+      installModal.classList.remove("hidden");
+    });
+  }
+
+  if (btnCloseInstall) {
+    btnCloseInstall.addEventListener("click", () => installModal.classList.add("hidden"));
+  }
+  if (installModal) {
+    installModal.addEventListener("click", (ev) => {
+      if (ev.target === installModal) installModal.classList.add("hidden");
+    });
+  }
+
+  if (btnTriggerPwaInstall) {
+    btnTriggerPwaInstall.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+      if (choice && choice.outcome === "accepted") {
+        deferredInstallPrompt = null;
+        if (installFeedback) {
+          installFeedback.textContent = "Instalando ALVoice Control en tu pantalla de inicio...";
+          installFeedback.classList.remove("hidden");
+        }
+        syncPwaInstallUi();
+      }
+    });
+  }
+
+  syncPwaInstallUi();
   updateContextPill();
   connectWebSocket();
   refreshWorkstationStatus();
