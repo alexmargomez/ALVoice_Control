@@ -31,12 +31,12 @@ if [ ! -f "$CONFIG_DIR/workstation.env" ]; then
     cat > "$CONFIG_DIR/workstation.env" <<'EOF'
 WORKSTATION_BIND_HOST=127.0.0.1
 WORKSTATION_BIND_PORT=19443
-BRIDGE_SHARED_SECRET=replace-with-same-64-byte-secret-as-server
+BRIDGE_SHARED_SECRET=paste-hmac-secret-from-web-ssh-tab
 WORKSTATION_DAEMON_DIR=~/.gemini/antigravity/daemon
 WORKSTATION_PROJECTS_META_DIR=~/.gemini/config/projects
 WORKSTATION_REPOSITORIES_ROOT=/srv/projects
 REMOTE_SSH_HOST=server.example.com
-REMOTE_SSH_PORT=22
+REMOTE_SSH_PORT=2224
 REMOTE_SSH_USER=alvoice_tunnel
 EOF
     chmod 600 "$CONFIG_DIR/workstation.env"
@@ -47,7 +47,10 @@ cp -f "$SCRIPT_DIR/systemd/alvoice-tunnel.service" "$SYSTEMD_USER_DIR/"
 
 systemctl --user daemon-reload
 echo "Workstation files installed."
-echo "1. Authorize this public key on your remote server user:"
+echo ""
+echo "1. Copy this SSH public key and paste it into the 'Llave SSH' tab of your ALVoice Control web console:"
+echo "--------------------------------------------------------------------------------"
 cat "${SSH_KEY}.pub"
-echo "2. Edit $CONFIG_DIR/workstation.env with your server host and BRIDGE_SHARED_SECRET."
+echo "--------------------------------------------------------------------------------"
+echo "2. Copy the generated 'workstation.env' block from the web console into: $CONFIG_DIR/workstation.env"
 echo "3. Enable services: systemctl --user enable --now alvoice-bridge alvoice-tunnel"

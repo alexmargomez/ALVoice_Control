@@ -14,7 +14,7 @@ ExecStart=/usr/bin/autossh -M 0 -N \
   -o "StrictHostKeyChecking=accept-new" \
   -i %h/.ssh/alvoice_tunnel_ed25519 \
   -p ${REMOTE_SSH_PORT} \
-  -R 127.0.0.1:19443:127.0.0.1:${WORKSTATION_BIND_PORT} \
+  -R 0.0.0.0:19443:127.0.0.1:${WORKSTATION_BIND_PORT} \
   ${REMOTE_SSH_USER}@${REMOTE_SSH_HOST}
 Restart=always
 RestartSec=5

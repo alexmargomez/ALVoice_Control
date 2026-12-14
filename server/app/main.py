@@ -4,14 +4,17 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.api.audit_routes import router as audit_router
 from app.api.auth_routes import router as auth_router
 from app.api.workspace_routes import router as workspace_router
 from app.api.ws_routes import router as ws_router
 from app.config import get_settings
-from app.database import get_db, init_db
+from app.database import SessionLocal, get_db, init_db
+from app.models import AuthorizedSshKey, User
 from app.security.dependencies import SecurityHeadersMiddleware, _resolve_active_session
+from app.security.ssh_keys import get_or_create_bridge_secret, sync_authorized_keys_file
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -20,6 +23,12 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    with SessionLocal() as db:
+        get_or_create_bridge_secret(db)
+        try:
+            sync_authorized_keys_file(db)
+        except OSError:
+            pass
     yield
 
 
@@ -44,7 +53,12 @@ def login_page(request: Request, db: Session = Depends(get_db)):
     raw_token = request.cookies.get(settings.session_cookie_name)
     if _resolve_active_session(db, raw_token):
         return RedirectResponse(url="/", status_code=302)
-    return templates.TemplateResponse(request, "login.html", {"app_name": settings.app_name})
+    needs_bootstrap = db.execute(select(func.count(User.id))).scalar_one() == 0
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {"app_name": settings.app_name, "needs_bootstrap": needs_bootstrap},
+    )
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -54,6 +68,7 @@ def console_page(request: Request, db: Session = Depends(get_db)):
     session = _resolve_active_session(db, raw_token)
     if not session:
         return RedirectResponse(url="/login", status_code=302)
+    has_ssh_key = db.execute(select(AuthorizedSshKey.id).limit(1)).scalars().first() is not None
     return templates.TemplateResponse(
         request,
         "console.html",
@@ -61,6 +76,7 @@ def console_page(request: Request, db: Session = Depends(get_db)):
             "app_name": settings.app_name,
             "username": session.user.username,
             "csrf_token": session.csrf_token,
+            "has_ssh_key": has_ssh_key,
             "cloud_voice_enabled": bool(settings.voice_provider_api_key.strip()),
         },
     )

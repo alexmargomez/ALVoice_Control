@@ -1,4 +1,7 @@
+import base64
 import os
+import stat
+import struct
 import sys
 import tempfile
 import time
@@ -6,10 +9,13 @@ from pathlib import Path
 
 TEST_DB_FD, TEST_DB_PATH = tempfile.mkstemp(suffix=".sqlite3")
 os.close(TEST_DB_FD)
+TEST_SSH_DIR = tempfile.mkdtemp(prefix="alvoice_ssh_test_")
+TEST_AUTH_KEYS_PATH = os.path.join(TEST_SSH_DIR, "authorized_keys")
 
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH}"
 os.environ["APP_SECRET_KEY"] = "a" * 64
-os.environ["BRIDGE_SHARED_SECRET"] = "b" * 64
+os.environ["BRIDGE_SHARED_SECRET"] = ""
+os.environ["AUTHORIZED_KEYS_PATH"] = TEST_AUTH_KEYS_PATH
 os.environ["COOKIE_SECURE"] = "false"
 os.environ["MAX_LOGIN_ATTEMPTS"] = "4"
 
@@ -28,6 +34,14 @@ from app.security.totp import generate_current_totp
 from app.voice.orchestrator import VoiceExecutionOrchestrator
 import app.api.ws_routes as ws_routes
 import local_bridge_agent
+
+
+def _build_valid_ed25519_pubkey(comment: str = "workstation-linux") -> str:
+    key_type = b"ssh-ed25519"
+    raw_pub = b"\x11" * 32
+    blob = struct.pack(">I", len(key_type)) + key_type + struct.pack(">I", len(raw_pub)) + raw_pub
+    b64 = base64.b64encode(blob).decode("ascii")
+    return f"ssh-ed25519 {b64} {comment}"
 
 
 class FakeBridgeClient:
@@ -80,18 +94,21 @@ class FakeBridgeClient:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def setup_admin_and_cleanup():
+def setup_env_and_cleanup():
     get_settings.cache_clear()
-    create_or_update_admin("ops_admin", "StrongPass#2026!Secure", reset_mfa=True)
-    create_or_update_admin("lock_target", "StrongPass#2026!Secure", reset_mfa=True)
     yield
+    for path in (TEST_DB_PATH, TEST_AUTH_KEYS_PATH):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
     try:
-        os.unlink(TEST_DB_PATH)
+        os.rmdir(TEST_SSH_DIR)
     except OSError:
         pass
 
 
-def test_security_headers_and_unauthenticated_redirect():
+def test_security_headers_and_first_run_visual_bootstrap():
     with TestClient(app) as client:
         resp = client.get("/", follow_redirects=False)
         assert resp.status_code == 302
@@ -100,8 +117,36 @@ def test_security_headers_and_unauthenticated_redirect():
         assert resp.headers["x-content-type-options"] == "nosniff"
         assert "default-src 'self'" in resp.headers["content-security-policy"]
 
+        # When zero users exist, /login renders the visual initial administrator bootstrap form
+        login_html = client.get("/login")
+        assert login_html.status_code == 200
+        assert 'id="bootstrap-form"' in login_html.text
 
-def test_full_mfa_enrollment_csrf_websocket_and_audit_logging(monkeypatch):
+        # Bootstrap creates the initial admin and returns immediate TOTP QR challenge
+        boot = client.post(
+            "/api/auth/bootstrap",
+            json={"username": "ops_admin", "password": "StrongPass#2026!Secure"},
+        )
+        assert boot.status_code == 200
+        boot_data = boot.json()
+        assert boot_data["step"] == "enroll_mfa"
+        assert boot_data["qr_data_url"].startswith("data:image/png;base64,")
+
+        # Subsequent bootstrap attempts are permanently locked out with 403
+        boot_again = client.post(
+            "/api/auth/bootstrap",
+            json={"username": "intruder", "password": "StrongPass#2026!Secure"},
+        )
+        assert boot_again.status_code == 403
+
+        # /login no longer shows bootstrap-form once an admin exists
+        login_after = client.get("/login")
+        assert 'id="bootstrap-form"' not in login_after.text
+
+    create_or_update_admin("lock_target", "StrongPass#2026!Secure", reset_mfa=True)
+
+
+def test_visual_ssh_key_tab_file_sync_mfa_websocket_and_audit_logging(monkeypatch):
     fake_bridge = FakeBridgeClient()
     fast_orchestrator = VoiceExecutionOrchestrator(client=fake_bridge, poll_interval=0.05)
     monkeypatch.setattr(ws_routes, "voice_orchestrator", fast_orchestrator)
@@ -112,7 +157,6 @@ def test_full_mfa_enrollment_csrf_websocket_and_audit_logging(monkeypatch):
         assert r1.status_code == 200
         d1 = r1.json()
         assert d1["step"] == "enroll_mfa"
-        assert d1["qr_data_url"].startswith("data:image/png;base64,")
         secret = d1["manual_secret"]
 
         # Reject invalid 6-digit TOTP
@@ -133,10 +177,60 @@ def test_full_mfa_enrollment_csrf_websocket_and_audit_logging(monkeypatch):
         csrf_token = r2.json()["csrf_token"]
         assert csrf_token
 
-        # Authenticated console loads
-        home = client.get("/")
-        assert home.status_code == 200
-        assert "Consola de Voz Continua" in home.text
+        # Console loads with has-ssh-key="false" so the large SSH tab opens first
+        home_initial = client.get("/")
+        assert home_initial.status_code == 200
+        assert 'name="has-ssh-key" content="false"' in home_initial.text
+        assert 'id="ssh-pubkey-input"' in home_initial.text
+
+        # Inspect visual SSH configuration & auto-generated HMAC bridge secret
+        cfg_resp = client.get("/api/workspace/ssh-config")
+        assert cfg_resp.status_code == 200
+        cfg_data = cfg_resp.json()
+        assert cfg_data["has_authorized_keys"] is False
+        assert cfg_data["ssh_port"] == 2224
+        assert cfg_data["ssh_user"] == "alvoice_tunnel"
+        assert len(cfg_data["bridge_shared_secret"]) >= 64
+
+        # Malformed SSH key is rejected cleanly
+        bad_key = client.post(
+            "/api/workspace/ssh-keys",
+            headers={"X-CSRF-Token": csrf_token},
+            json={"public_key": "ssh-ed25519 invalid_base64_payload", "label": "Bad"},
+        )
+        assert bad_key.status_code == 400
+
+        # Valid OpenSSH public key is validated, stored, and written to authorized_keys with 0600 permissions
+        pubkey = _build_valid_ed25519_pubkey("estacion-principal")
+        add_key = client.post(
+            "/api/workspace/ssh-keys",
+            headers={"X-CSRF-Token": csrf_token},
+            json={"public_key": pubkey, "label": "Estación Principal"},
+        )
+        assert add_key.status_code == 200
+        key_info = add_key.json()["key"]
+        assert key_info["fingerprint"].startswith("SHA256:")
+        assert key_info["label"] == "Estación Principal"
+
+        assert os.path.exists(TEST_AUTH_KEYS_PATH)
+        file_mode = stat.S_IMODE(os.stat(TEST_AUTH_KEYS_PATH).st_mode)
+        assert file_mode == 0o600
+        disk_contents = Path(TEST_AUTH_KEYS_PATH).read_text(encoding="utf-8")
+        assert 'command="/bin/false",no-pty,no-agent-forwarding,no-X11-forwarding,no-user-rc ssh-ed25519 ' in disk_contents
+
+        # Console now marks has-ssh-key="true"
+        home_after_key = client.get("/")
+        assert 'name="has-ssh-key" content="true"' in home_after_key.text
+
+        # Rotate HMAC bridge secret visually
+        rot = client.post("/api/workspace/rotate-bridge-secret", headers={"X-CSRF-Token": csrf_token})
+        assert rot.status_code == 200
+        assert rot.json()["bridge_shared_secret"] != cfg_data["bridge_shared_secret"]
+
+        # Revoke SSH key and verify removal from authorized_keys file
+        rev = client.delete(f"/api/workspace/ssh-keys/{key_info['id']}", headers={"X-CSRF-Token": csrf_token})
+        assert rev.status_code == 200
+        assert Path(TEST_AUTH_KEYS_PATH).read_text(encoding="utf-8") == ""
 
         # State-changing POST without CSRF header is blocked
         no_csrf = client.post("/api/auth/logout")
