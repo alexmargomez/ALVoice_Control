@@ -350,6 +350,36 @@
     </div>
   </div>
 
+  <!-- FILE DIFF & SOURCE INSPECTOR DIALOG -->
+  <div id="file-inspector-modal" class="overlay-backdrop hidden" role="dialog" aria-modal="true" aria-label="Cambios y código del archivo">
+    <div class="inspector-sheet">
+      <div class="inspector-head">
+        <div class="inspector-meta">
+          <div class="inspector-title-row">
+            <strong id="inspector-filename" class="inspector-filename">archivo.py</strong>
+            <span id="inspector-diff-stats" class="inspector-stats tabular-nums hidden"></span>
+          </div>
+          <div id="inspector-subpath" class="inspector-subpath">Cargando ruta...</div>
+        </div>
+        <button id="btn-close-inspector" type="button" class="icon-btn" aria-label="Cerrar visor de archivo">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="inspector-toolbar">
+        <div class="segmented-tabs">
+          <button id="inspector-tab-diff" type="button" class="seg-btn active">Cambios (Diff)</button>
+          <button id="inspector-tab-code" type="button" class="seg-btn">Código</button>
+        </div>
+        <span id="inspector-source-badge" class="badge badge-project hidden"></span>
+      </div>
+
+      <div id="inspector-body" class="inspector-body"></div>
+    </div>
+  </div>
+
   <script src="/static/js/voice_console.js"></script>
 </body>
 </html>

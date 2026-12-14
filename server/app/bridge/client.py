@@ -94,5 +94,15 @@ class WorkstationBridgeClient:
         safe_id = urllib.parse.quote(conversation_id, safe="")
         return await self._request("POST", f"/v1/conversations/{safe_id}/cancel", {})
 
+    async def inspect_file(self, path: str, start_line: int = 0, end_line: int = 0) -> dict[str, Any]:
+        qs = urllib.parse.urlencode(
+            {
+                "path": path,
+                "start_line": max(0, int(start_line or 0)),
+                "end_line": max(0, int(end_line or 0)),
+            }
+        )
+        return await self._request("GET", f"/v1/files/inspect?{qs}")
+
 
 bridge_client = WorkstationBridgeClient()

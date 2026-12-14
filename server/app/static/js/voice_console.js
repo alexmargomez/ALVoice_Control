@@ -29,6 +29,17 @@
   const btnTriggerPwaInstall = document.getElementById("btn-trigger-pwa-install");
   const installFeedback = document.getElementById("install-feedback");
 
+  // File Diff & Source Inspector Elements
+  const fileInspectorModal = document.getElementById("file-inspector-modal");
+  const btnCloseInspector = document.getElementById("btn-close-inspector");
+  const inspectorFilename = document.getElementById("inspector-filename");
+  const inspectorDiffStats = document.getElementById("inspector-diff-stats");
+  const inspectorSubpath = document.getElementById("inspector-subpath");
+  const inspectorTabDiff = document.getElementById("inspector-tab-diff");
+  const inspectorTabCode = document.getElementById("inspector-tab-code");
+  const inspectorSourceBadge = document.getElementById("inspector-source-badge");
+  const inspectorBody = document.getElementById("inspector-body");
+
   // Main Views
   const viewVoice = document.getElementById("view-voice");
   const viewSsh = document.getElementById("view-ssh");
@@ -113,6 +124,8 @@
   let workingRowEl = null;
   let deferredInstallPrompt = null;
   let wakeLockSentinel = null;
+  let currentInspectorData = null;
+  let inspectorActiveTab = "diff";
 
   // Speech & WebAudio
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -269,24 +282,281 @@
     switchMainView("voice");
   }
 
-  // Safe DOM Markdown Renderer (Headings, Lists, Bold, Inline Code, Fenced Code Blocks)
+  // File Diff & Source Code Inspector Modal
+  function parseFileReferenceUrl(rawUrl) {
+    let cleaned = (rawUrl || "").trim();
+    if (!cleaned.startsWith("file://") && !cleaned.startsWith("/")) {
+      return null;
+    }
+    if (cleaned.startsWith("file://")) {
+      cleaned = cleaned.slice("file://".length);
+    }
+    let pathPart = cleaned;
+    let frag = "";
+    const hashIdx = cleaned.indexOf("#");
+    if (hashIdx !== -1) {
+      pathPart = cleaned.slice(0, hashIdx);
+      frag = cleaned.slice(hashIdx + 1);
+    }
+    try {
+      pathPart = decodeURIComponent(pathPart);
+    } catch {}
+
+    let startLine = 0;
+    let endLine = 0;
+    const lineMatch = /^L?(\d+)(?:-L?(\d+))?$/i.exec(frag);
+    if (lineMatch) {
+      startLine = parseInt(lineMatch[1], 10) || 0;
+      endLine = lineMatch[2] ? parseInt(lineMatch[2], 10) || startLine : startLine;
+    }
+    const parts = pathPart.split("/").filter(Boolean);
+    const basename = parts[parts.length - 1] || pathPart;
+    return { path: pathPart, basename, startLine, endLine };
+  }
+
+  function closeFileInspector() {
+    if (fileInspectorModal) {
+      fileInspectorModal.classList.add("hidden");
+    }
+  }
+
+  function renderInspectorContent() {
+    if (!inspectorBody || !currentInspectorData) return;
+    inspectorBody.innerHTML = "";
+    const data = currentInspectorData;
+
+    if (inspectorTabDiff && inspectorTabCode) {
+      inspectorTabDiff.classList.toggle("active", inspectorActiveTab === "diff");
+      inspectorTabCode.classList.toggle("active", inspectorActiveTab === "code");
+    }
+
+    if (inspectorActiveTab === "diff") {
+      const rawDiff = (data.diff || "").trim();
+      if (!rawDiff) {
+        const empty = document.createElement("div");
+        empty.className = "inspector-empty";
+        empty.textContent = "Este archivo no tiene cambios recientes pendientes ni en el último commit. Cambia a la pestaña Código para inspeccionar su contenido.";
+        inspectorBody.appendChild(empty);
+        return;
+      }
+      const wrap = document.createElement("div");
+      wrap.className = "diff-view";
+      rawDiff.split("\n").forEach((line) => {
+        const row = document.createElement("div");
+        if (line.startsWith("@@")) {
+          row.className = "diff-line diff-line-hunk";
+        } else if (line.startsWith("+") && !line.startsWith("+++")) {
+          row.className = "diff-line diff-line-add";
+        } else if (line.startsWith("-") && !line.startsWith("---")) {
+          row.className = "diff-line diff-line-del";
+        } else if (line.startsWith("---") || line.startsWith("+++") || line.startsWith("diff ") || line.startsWith("index ")) {
+          row.className = "diff-line diff-line-meta";
+        } else {
+          row.className = "diff-line";
+        }
+        row.textContent = line || " ";
+        wrap.appendChild(row);
+      });
+      inspectorBody.appendChild(wrap);
+      return;
+    }
+
+    const lines = data.lines || [];
+    if (!lines.length) {
+      const empty = document.createElement("div");
+      empty.className = "inspector-empty";
+      empty.textContent = "Archivo vacío.";
+      inspectorBody.appendChild(empty);
+      return;
+    }
+
+    const codeWrap = document.createElement("div");
+    codeWrap.className = "code-view";
+    let firstHighlightedEl = null;
+
+    lines.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = item.highlight ? "code-line-row code-line-highlight" : "code-line-row";
+      if (item.highlight && !firstHighlightedEl) {
+        firstHighlightedEl = row;
+      }
+      const numSpan = document.createElement("span");
+      numSpan.className = "code-line-num tabular-nums";
+      numSpan.textContent = String(item.num);
+      const txtSpan = document.createElement("span");
+      txtSpan.textContent = item.text || " ";
+      row.appendChild(numSpan);
+      row.appendChild(txtSpan);
+      codeWrap.appendChild(row);
+    });
+
+    inspectorBody.appendChild(codeWrap);
+    if (firstHighlightedEl) {
+      requestAnimationFrame(() => {
+        firstHighlightedEl.scrollIntoView({ block: "center" });
+      });
+    }
+  }
+
+  async function openFileInspector(filePath, startLine = 0, endLine = 0) {
+    if (!fileInspectorModal) return;
+    const parts = String(filePath || "").split("/").filter(Boolean);
+    const base = parts[parts.length - 1] || filePath;
+
+    fileInspectorModal.classList.remove("hidden");
+    inspectorFilename.textContent = base;
+    inspectorSubpath.textContent = filePath;
+    inspectorDiffStats.classList.add("hidden");
+    inspectorSourceBadge.classList.add("hidden");
+    inspectorBody.innerHTML = "";
+    const loading = document.createElement("div");
+    loading.className = "inspector-empty";
+    loading.textContent = "Consultando cambios y código en tu estación local...";
+    inspectorBody.appendChild(loading);
+
+    try {
+      const qs = new URLSearchParams({
+        path: filePath,
+        start_line: String(startLine || 0),
+        end_line: String(endLine || 0),
+      });
+      const resp = await fetch(`/api/workspace/file-inspect?${qs.toString()}`);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        loading.textContent = data.detail || "No fue posible abrir este archivo desde la estación local.";
+        return;
+      }
+      currentInspectorData = data;
+      inspectorFilename.textContent = data.filename || base;
+      inspectorSubpath.textContent = data.repo_name ? `${data.repo_name} · ${data.rel_path}` : data.path;
+
+      if ((data.additions || 0) > 0 || (data.deletions || 0) > 0) {
+        inspectorDiffStats.innerHTML = "";
+        const addEl = document.createElement("span");
+        addEl.className = "stat-add";
+        addEl.textContent = `+${data.additions || 0}`;
+        const delEl = document.createElement("span");
+        delEl.className = "stat-del";
+        delEl.textContent = `-${data.deletions || 0}`;
+        inspectorDiffStats.appendChild(addEl);
+        inspectorDiffStats.appendChild(delEl);
+        inspectorDiffStats.classList.remove("hidden");
+      }
+
+      if (data.diff_source) {
+        inspectorSourceBadge.textContent = data.diff_source;
+        inspectorSourceBadge.classList.remove("hidden");
+      }
+
+      const hasDiff = Boolean((data.diff || "").trim());
+      inspectorActiveTab = hasDiff ? "diff" : "code";
+      renderInspectorContent();
+    } catch {
+      loading.textContent = "Error de conexión al consultar los cambios del archivo.";
+    }
+  }
+
+  if (btnCloseInspector) {
+    btnCloseInspector.addEventListener("click", closeFileInspector);
+  }
+  if (fileInspectorModal) {
+    fileInspectorModal.addEventListener("click", (ev) => {
+      if (ev.target === fileInspectorModal) closeFileInspector();
+    });
+  }
+  if (inspectorTabDiff) {
+    inspectorTabDiff.addEventListener("click", () => {
+      inspectorActiveTab = "diff";
+      renderInspectorContent();
+    });
+  }
+  if (inspectorTabCode) {
+    inspectorTabCode.addEventListener("click", () => {
+      inspectorActiveTab = "code";
+      renderInspectorContent();
+    });
+  }
+
+  function createInteractiveFileChip(filePath) {
+    const ref = parseFileReferenceUrl(String(filePath || "")) || {
+      path: String(filePath || ""),
+      basename: String(filePath || "").split("/").pop() || String(filePath || ""),
+      startLine: 0,
+      endLine: 0,
+    };
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "file-chip file-chip-btn";
+    btn.textContent = ref.basename;
+    btn.title = `Ver cambios de ${ref.path}`;
+    btn.addEventListener("click", () => openFileInspector(ref.path, ref.startLine, ref.endLine));
+    return btn;
+  }
+
+  // Safe DOM Markdown Renderer (Links, File Diff Pills, Bold, Italic, Code, Quotes, Tables, Lists, Fenced Blocks)
   function appendInlineMarkdown(parent, text) {
-    const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+    const tokenRe = /\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`|\*\*([\s\S]+?)\*\*|\*([^*\n]+)\*/g;
     let lastIdx = 0;
     let match;
     while ((match = tokenRe.exec(text)) !== null) {
       if (match.index > lastIdx) {
         parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
       }
-      const token = match[0];
-      if (token.startsWith("**") && token.endsWith("**")) {
-        const strong = document.createElement("strong");
-        strong.textContent = token.slice(2, -2);
-        parent.appendChild(strong);
-      } else if (token.startsWith("`") && token.endsWith("`")) {
+      if (match[1] !== undefined && match[2] !== undefined) {
+        const rawLabel = match[1].replace(/^[`*\s]+|[`*\s]+$/g, "").trim();
+        const rawUrl = match[2].trim();
+        const fileRef = parseFileReferenceUrl(rawUrl);
+        if (fileRef) {
+          const pill = document.createElement("button");
+          pill.type = "button";
+          pill.className = "md-file-pill";
+          pill.title = `Ver cambios en ${fileRef.path}`;
+
+          const isOnlyLineLabel = /^L?\d+(?:-L?\d+)?$/i.test(rawLabel);
+          const mainName = isOnlyLineLabel ? fileRef.basename : (rawLabel || fileRef.basename);
+          pill.appendChild(document.createTextNode(mainName));
+
+          if (fileRef.startLine > 0) {
+            const rangeText =
+              fileRef.endLine > fileRef.startLine
+                ? `:${fileRef.startLine}-${fileRef.endLine}`
+                : `:${fileRef.startLine}`;
+            if (isOnlyLineLabel || !mainName.includes(String(fileRef.startLine))) {
+              const lineSpan = document.createElement("span");
+              lineSpan.className = "md-file-lines tabular-nums";
+              lineSpan.textContent = rangeText;
+              pill.appendChild(lineSpan);
+            }
+          }
+          pill.addEventListener("click", () =>
+            openFileInspector(fileRef.path, fileRef.startLine, fileRef.endLine)
+          );
+          parent.appendChild(pill);
+        } else if (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) {
+          const link = document.createElement("a");
+          link.className = "md-link";
+          link.href = rawUrl;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = rawLabel || rawUrl;
+          parent.appendChild(link);
+        } else {
+          const code = document.createElement("code");
+          code.textContent = rawLabel || rawUrl;
+          parent.appendChild(code);
+        }
+      } else if (match[3] !== undefined) {
         const code = document.createElement("code");
-        code.textContent = token.slice(1, -1);
+        code.textContent = match[3];
         parent.appendChild(code);
+      } else if (match[4] !== undefined) {
+        const strong = document.createElement("strong");
+        appendInlineMarkdown(strong, match[4]);
+        parent.appendChild(strong);
+      } else if (match[5] !== undefined) {
+        const em = document.createElement("em");
+        em.textContent = match[5];
+        parent.appendChild(em);
       }
       lastIdx = tokenRe.lastIndex;
     }
@@ -295,11 +565,64 @@
     }
   }
 
+  function renderMarkdownTable(container, tableLines) {
+    const parsedRows = tableLines
+      .map((ln) =>
+        ln
+          .trim()
+          .replace(/^\||\|$/g, "")
+          .split("|")
+          .map((cell) => cell.trim())
+      )
+      .filter((cells) => cells.length > 0);
+    if (!parsedRows.length) return;
+
+    const isSepRow = (cells) => cells.every((c) => /^:?-{2,}:?$/.test(c));
+    const hasHeader = parsedRows.length >= 2 && isSepRow(parsedRows[1]);
+
+    const wrap = document.createElement("div");
+    wrap.className = "md-table-wrap";
+    const table = document.createElement("table");
+    table.className = "md-table";
+
+    if (hasHeader) {
+      const thead = document.createElement("thead");
+      const tr = document.createElement("tr");
+      parsedRows[0].forEach((cell) => {
+        const th = document.createElement("th");
+        appendInlineMarkdown(th, cell);
+        tr.appendChild(th);
+      });
+      thead.appendChild(tr);
+      table.appendChild(thead);
+    }
+
+    const bodyRows = hasHeader ? parsedRows.slice(2) : parsedRows.filter((r) => !isSepRow(r));
+    if (bodyRows.length) {
+      const tbody = document.createElement("tbody");
+      bodyRows.forEach((cells) => {
+        const tr = document.createElement("tr");
+        cells.forEach((cell) => {
+          const td = document.createElement("td");
+          appendInlineMarkdown(td, cell);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+    }
+
+    wrap.appendChild(table);
+    container.appendChild(wrap);
+  }
+
   function renderProseBlocks(container, blockText) {
     const lines = blockText.split("\n");
     let listEl = null;
     let listKind = "";
     let paraLines = [];
+    let quoteLines = [];
+    let tableLines = [];
 
     const flushPara = () => {
       if (!paraLines.length) return;
@@ -317,18 +640,66 @@
       }
     };
 
+    const flushQuote = () => {
+      if (!quoteLines.length) return;
+      const bq = document.createElement("blockquote");
+      bq.className = "md-quote";
+      appendInlineMarkdown(bq, quoteLines.join(" "));
+      container.appendChild(bq);
+      quoteLines = [];
+    };
+
+    const flushTable = () => {
+      if (!tableLines.length) return;
+      renderMarkdownTable(container, tableLines);
+      tableLines = [];
+    };
+
+    const flushAll = () => {
+      flushPara();
+      flushList();
+      flushQuote();
+      flushTable();
+    };
+
     for (const rawLine of lines) {
       const trimmed = rawLine.trim();
       if (!trimmed) {
-        flushPara();
-        flushList();
+        flushAll();
         continue;
       }
 
-      const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-      if (headingMatch) {
+      if (/^\|.+\|$/.test(trimmed)) {
         flushPara();
         flushList();
+        flushQuote();
+        tableLines.push(trimmed);
+        continue;
+      }
+      flushTable();
+
+      if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
+        flushAll();
+        const hr = document.createElement("hr");
+        hr.className = "md-hr";
+        container.appendChild(hr);
+        continue;
+      }
+
+      const quoteMatch = /^>\s*(.*)$/.exec(trimmed);
+      if (quoteMatch) {
+        flushPara();
+        flushList();
+        if (quoteMatch[1] && !/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i.test(quoteMatch[1])) {
+          quoteLines.push(quoteMatch[1]);
+        }
+        continue;
+      }
+      flushQuote();
+
+      const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+      if (headingMatch) {
+        flushAll();
         const level = Math.min(4, Math.max(2, headingMatch[1].length));
         const h = document.createElement(`h${level}`);
         appendInlineMarkdown(h, headingMatch[2]);
@@ -367,13 +738,14 @@
       flushList();
       paraLines.push(trimmed);
     }
-    flushPara();
-    flushList();
+    flushAll();
   }
 
   function renderMarkdownInto(container, rawMarkdown) {
     container.innerHTML = "";
-    const text = (rawMarkdown || "").trim();
+    const text = (rawMarkdown || "")
+      .replace(/<resumen_voz>[\s\S]*?<\/resumen_voz>/gi, "")
+      .trim();
     if (!text) return;
 
     const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
@@ -492,13 +864,8 @@
     if (filesAffected && filesAffected.length) {
       const filesRow = document.createElement("div");
       filesRow.className = "msg-files-row";
-      filesAffected.slice(0, 8).forEach((fp) => {
-        const chip = document.createElement("span");
-        chip.className = "file-chip";
-        const parts = String(fp).split("/");
-        chip.textContent = parts[parts.length - 1] || fp;
-        chip.title = fp;
-        filesRow.appendChild(chip);
+      filesAffected.slice(0, 10).forEach((fp) => {
+        filesRow.appendChild(createInteractiveFileChip(fp));
       });
       row.appendChild(filesRow);
     }
@@ -1682,8 +2049,10 @@
 
       if (item.files_affected && item.files_affected.length) {
         const filesDiv = document.createElement("div");
-        filesDiv.className = "log-files";
-        filesDiv.textContent = item.files_affected.join(", ");
+        filesDiv.className = "msg-files-row";
+        item.files_affected.forEach((fp) => {
+          filesDiv.appendChild(createInteractiveFileChip(fp));
+        });
         card.appendChild(filesDiv);
       }
 

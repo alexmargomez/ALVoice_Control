@@ -1,5 +1,5 @@
 import time
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
@@ -194,5 +194,18 @@ async def create_conversation(payload: CreateConversationInput, _: User = Depend
 async def cancel_conversation(conversation_id: str, _: User = Depends(get_current_user)):
     try:
         return await bridge_client.cancel_conversation(conversation_id)
+    except BridgeUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+@router.get("/file-inspect")
+async def inspect_workspace_file(
+    path: str = Query(min_length=1, max_length=1024),
+    start_line: int = Query(default=0, ge=0, le=500000),
+    end_line: int = Query(default=0, ge=0, le=500000),
+    _: User = Depends(get_current_user),
+):
+    try:
+        return await bridge_client.inspect_file(path=path, start_line=start_line, end_line=end_line)
     except BridgeUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
