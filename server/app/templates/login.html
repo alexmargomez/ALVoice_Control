@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ app_name }} · Acceso Seguro</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <main class="auth-shell">
+    <section class="auth-card" aria-label="Autenticación de plataforma">
+      <div class="auth-brand">
+        <div class="auth-brand-mark">AL</div>
+        <div>
+          <h1>{{ app_name }}</h1>
+          <p>Acceso remoto autenticado con doble factor</p>
+        </div>
+      </div>
+
+      <div id="auth-error" class="alert-box hidden" role="alert"></div>
+
+      <form id="step1-form" autocomplete="on">
+        <div class="field-group">
+          <label for="username">Usuario</label>
+          <input id="username" name="username" type="text" class="input-control" autocomplete="username" required autofocus>
+        </div>
+        <div class="field-group">
+          <label for="password">Contraseña</label>
+          <input id="password" name="password" type="password" class="input-control" autocomplete="current-password" required>
+        </div>
+        <button id="btn-step1" type="submit" class="btn btn-primary btn-block">Continuar</button>
+      </form>
+
+      <form id="step2-form" class="hidden" autocomplete="off">
+        <div id="mfa-enroll-panel" class="qr-box hidden">
+          <p style="font-size:0.82rem;color:#334155;margin-bottom:0.6rem;font-weight:600;">
+            Escanea este código QR en tu aplicación autenticadora (Google Authenticator / Authy)
+          </p>
+          <img id="mfa-qr-img" alt="Código QR TOTP" src="">
+          <div>
+            <span id="mfa-manual-secret" class="secret-code"></span>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="totp-code">Código de verificación (6 dígitos)</label>
+          <input id="totp-code" name="totp_code" type="text" inputmode="numeric" pattern="[0-9 ]{6,8}" maxlength="8" class="input-control tabular-nums" placeholder="000000" required>
+        </div>
+        <button id="btn-step2" type="submit" class="btn btn-primary btn-block">Verificar e Ingresar</button>
+        <button id="btn-back" type="button" class="btn btn-ghost btn-block" style="margin-top:0.55rem;color:#0F172A;background:#F1F5F9;border-color:#CBD5E1;">Volver</button>
+      </form>
+    </section>
+  </main>
+  <script src="/static/js/login.js"></script>
+</body>
+</html>

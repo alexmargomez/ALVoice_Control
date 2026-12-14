@@ -1,0 +1,13 @@
+[Unit]
+Description=ALVoice Control Local Workstation Connector
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/alvoice/workstation.env
+ExecStart=%h/.local/share/alvoice-venv/bin/python %h/.local/share/alvoice-workstation/local_bridge_agent.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

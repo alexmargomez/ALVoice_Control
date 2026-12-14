@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: alvoice-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-alvoice}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-alvoice_control}
+    volumes:
+      - alvoice_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-alvoice} -d ${POSTGRES_DB:-alvoice_control}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - alvoice_internal
+
+  web:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: alvoice-web
+    restart: unless-stopped
+    env_file:
+      - .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - alvoice_internal
+
+volumes:
+  alvoice_pgdata:
+
+networks:
+  alvoice_internal:
+    driver: bridge
