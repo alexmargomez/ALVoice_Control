@@ -255,6 +255,11 @@ class SendMessagePayload(BaseModel):
     prompt: str = Field(min_length=1, max_length=16000)
 
 
+class UpdateConversationAnnotationsPayload(BaseModel):
+    starred: bool | None = None
+    pinned: bool | None = None
+
+
 _BLOCKED_DIR_NAMES = {".ssh", ".gnupg", ".aws", ".kube", ".docker", "alvoice"}
 _BLOCKED_FILE_NAMES = {
     ".env",
@@ -495,8 +500,10 @@ async def list_conversations(limit: int = 40):
                 "project_name": pinfo.get("name", ""),
                 "project_path": pinfo.get("path", ""),
                 "pinned": bool(ann.get("pinned", False)),
+                "starred": bool(ann.get("starred", False)),
             }
         )
+    items.sort(key=lambda item: not (item["starred"] or item["pinned"]))
     return {"conversations": items}
 
 
@@ -525,7 +532,32 @@ async def get_conversation_detail(conversation_id: str):
         "project_id": pid,
         "project_name": pinfo.get("name", ""),
         "project_path": pinfo.get("path", ""),
+        "pinned": bool(ann.get("pinned", False)),
+        "starred": bool(ann.get("starred", False)),
         **summary_data,
+    }
+
+
+@app.post("/v1/conversations/{conversation_id}/annotations")
+async def update_conversation_annotations(conversation_id: str, payload: UpdateConversationAnnotationsPayload):
+    annotations_body: dict[str, Any] = {}
+    if payload.starred is not None:
+        annotations_body["starred"] = bool(payload.starred)
+    if payload.pinned is not None:
+        annotations_body["pinned"] = bool(payload.pinned)
+    if not annotations_body:
+        raise HTTPException(status_code=400, detail="No annotations provided")
+
+    updated = await call_daemon_rpc(
+        "/product.v1.ConversationService/UpdateConversation",
+        {"conversationId": conversation_id, "annotations": annotations_body},
+    )
+    conv = updated.get("conversation", updated)
+    ann = conv.get("annotations", {})
+    return {
+        "conversation_id": conv.get("id", conversation_id),
+        "starred": bool(ann.get("starred", payload.starred or False)),
+        "pinned": bool(ann.get("pinned", payload.pinned or False)),
     }
 
 

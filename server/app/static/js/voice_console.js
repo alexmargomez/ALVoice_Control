@@ -54,6 +54,7 @@
   const emptySubtitle = document.getElementById("empty-subtitle");
   const btnEmptyPickProject = document.getElementById("btn-empty-pick-project");
   const btnClearProject = document.getElementById("btn-clear-project");
+  const emptyFavorites = document.getElementById("empty-favorites");
   const messagesList = document.getElementById("messages-list");
   const voiceLiveBar = document.getElementById("voice-live-bar");
   const voiceLiveText = document.getElementById("voice-live-text");
@@ -1653,7 +1654,142 @@
     }
   }
 
-  // Context Picker Sheet (Conversations & Projects)
+  // Context Picker Sheet (Conversations, Favorites & Projects)
+  async function openConversationItem(c) {
+    activeConversationId = c.id;
+    activeConversationTitle = c.title;
+    activeProjectFolder = c.project_name || "";
+    updateContextPill();
+    contextModal.classList.add("hidden");
+    switchMainView("voice");
+    messagesList.innerHTML = "";
+    showWorkingTurn("Cargando conversación...");
+
+    const detailResp = await fetch(`/api/workspace/conversations/${encodeURIComponent(c.id)}`);
+    if (detailResp.ok) {
+      const detail = await detailResp.json();
+      renderFullConversationHistory(detail.messages || [], detail.final_result || "");
+    } else {
+      clearWorkingTurn();
+      syncEmptyStateVisibility();
+    }
+  }
+
+  function renderEmptyFavorites() {
+    if (!emptyFavorites) return;
+    const favs = cachedConversations.filter((c) => c.starred || c.pinned);
+    emptyFavorites.innerHTML = "";
+    if (!favs.length) {
+      emptyFavorites.classList.add("hidden");
+      return;
+    }
+
+    const label = document.createElement("div");
+    label.className = "empty-favorites-label";
+    label.textContent = "Favoritas";
+    const list = document.createElement("div");
+    list.className = "empty-favorites-list";
+
+    favs.slice(0, 6).forEach((c) => {
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = "fav-quick-pill";
+      pill.title = c.project_name ? `${c.project_name} · ${c.title}` : c.title;
+
+      const star = document.createElement("span");
+      star.className = "fav-quick-pill-star";
+      star.textContent = "★";
+      const txt = document.createElement("span");
+      txt.className = "fav-quick-pill-text";
+      txt.textContent = c.title;
+
+      pill.appendChild(star);
+      pill.appendChild(txt);
+      pill.addEventListener("click", () => openConversationItem(c));
+      list.appendChild(pill);
+    });
+
+    emptyFavorites.appendChild(label);
+    emptyFavorites.appendChild(list);
+    emptyFavorites.classList.remove("hidden");
+  }
+
+  async function preloadConversationsForFavorites() {
+    try {
+      const resp = await fetch("/api/workspace/conversations?limit=50");
+      if (!resp.ok) return;
+      const cData = await resp.json();
+      cachedConversations = cData.conversations || [];
+      renderEmptyFavorites();
+    } catch {}
+  }
+
+  async function toggleConversationFavorite(conv) {
+    const prevStarred = Boolean(conv.starred);
+    const prevPinned = Boolean(conv.pinned);
+    const nextStarred = !prevStarred;
+    conv.starred = nextStarred;
+    if (!nextStarred) {
+      conv.pinned = false;
+    }
+    renderEmptyFavorites();
+    renderSheetItems();
+
+    try {
+      const resp = await fetch(`/api/workspace/conversations/${encodeURIComponent(conv.id)}/annotations`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ starred: nextStarred, pinned: nextStarred ? true : false }),
+      });
+      if (!resp.ok) throw new Error("Failed");
+      const data = await resp.json();
+      conv.starred = Boolean(data.starred);
+      conv.pinned = Boolean(data.pinned);
+    } catch {
+      conv.starred = prevStarred;
+      conv.pinned = prevPinned;
+    }
+    renderEmptyFavorites();
+    renderSheetItems();
+  }
+
+  function appendConversationRow(c) {
+    const row = document.createElement("div");
+    row.className = "sheet-item-row";
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sheet-item sheet-item-main";
+    const title = document.createElement("div");
+    title.className = "sheet-item-title";
+    title.textContent = c.title;
+    const sub = document.createElement("div");
+    sub.className = "sheet-item-sub";
+    sub.textContent = `${c.project_name || "General"} · ${c.run_state === "RUN_STATE_RUNNING" ? "En ejecución" : "Disponible"}`;
+    btn.appendChild(title);
+    btn.appendChild(sub);
+    btn.addEventListener("click", () => openConversationItem(c));
+
+    const isFav = Boolean(c.starred || c.pinned);
+    const starBtn = document.createElement("button");
+    starBtn.type = "button";
+    starBtn.className = isFav ? "fav-star-btn is-starred" : "fav-star-btn";
+    starBtn.setAttribute("aria-pressed", isFav ? "true" : "false");
+    starBtn.title = isFav ? "Quitar de favoritas" : "Marcar como favorita";
+    starBtn.textContent = isFav ? "★" : "☆";
+    starBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      toggleConversationFavorite(c);
+    });
+
+    row.appendChild(btn);
+    row.appendChild(starBtn);
+    sheetList.appendChild(row);
+  }
+
   async function openContextModal() {
     contextModal.classList.remove("hidden");
     sheetSearch.value = "";
@@ -1666,6 +1802,7 @@
       if (convResp.ok) {
         const cData = await convResp.json();
         cachedConversations = cData.conversations || [];
+        renderEmptyFavorites();
       }
       if (projResp.ok) {
         const pData = await projResp.json();
@@ -1709,40 +1846,26 @@
         sheetList.textContent = "No hay conversaciones que coincidan.";
         return;
       }
-      filtered.forEach((c) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "sheet-item";
-        const title = document.createElement("div");
-        title.className = "sheet-item-title";
-        title.textContent = c.title;
-        const sub = document.createElement("div");
-        sub.className = "sheet-item-sub";
-        sub.textContent = `${c.project_name || "General"} · ${c.run_state === "RUN_STATE_RUNNING" ? "En ejecución" : "Disponible"}`;
-        btn.appendChild(title);
-        btn.appendChild(sub);
+      const favorites = filtered.filter((c) => c.starred || c.pinned);
+      const regulars = filtered.filter((c) => !(c.starred || c.pinned));
 
-        btn.addEventListener("click", async () => {
-          activeConversationId = c.id;
-          activeConversationTitle = c.title;
-          activeProjectFolder = c.project_name || "";
-          updateContextPill();
-          contextModal.classList.add("hidden");
-          switchMainView("voice");
-          messagesList.innerHTML = "";
-          showWorkingTurn("Cargando conversación...");
+      if (favorites.length) {
+        const favHeading = document.createElement("div");
+        favHeading.className = "sheet-section-label";
+        favHeading.textContent = "★ Favoritas";
+        sheetList.appendChild(favHeading);
+        favorites.forEach(appendConversationRow);
+      }
 
-          const detailResp = await fetch(`/api/workspace/conversations/${encodeURIComponent(c.id)}`);
-          if (detailResp.ok) {
-            const detail = await detailResp.json();
-            renderFullConversationHistory(detail.messages || [], detail.final_result || "");
-          } else {
-            clearWorkingTurn();
-            syncEmptyStateVisibility();
-          }
-        });
-        sheetList.appendChild(btn);
-      });
+      if (regulars.length) {
+        if (favorites.length) {
+          const recHeading = document.createElement("div");
+          recHeading.className = "sheet-section-label";
+          recHeading.textContent = "Recientes";
+          sheetList.appendChild(recHeading);
+        }
+        regulars.forEach(appendConversationRow);
+      }
     } else {
       const filtered = cachedProjects.filter((p) => !q || p.folder.toLowerCase().includes(q));
       if (!filtered.length && !showGeneralOption) {
@@ -2177,6 +2300,7 @@
   updateContextPill();
   connectWebSocket();
   refreshWorkstationStatus();
+  preloadConversationsForFavorites();
   setInterval(refreshWorkstationStatus, 15000);
 
   if (!initialHasSshKey) {

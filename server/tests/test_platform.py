@@ -56,7 +56,17 @@ class FakeBridgeClient:
         return [{"folder": "billing_core", "path": "/srv/projects/billing_core", "vcs": "git", "branch": "develop", "project_id": "p-1"}]
 
     async def list_conversations(self, limit: int = 40):
-        return [{"id": "conv-101", "title": "Fix tax rounding", "summary": "Tax fix", "run_state": "RUN_STATE_IDLE", "project_name": "billing_core"}]
+        return [
+            {
+                "id": "conv-101",
+                "title": "Fix tax rounding",
+                "summary": "Tax fix",
+                "run_state": "RUN_STATE_IDLE",
+                "project_name": "billing_core",
+                "starred": True,
+                "pinned": True,
+            }
+        ]
 
     async def create_conversation(
         self,
@@ -100,6 +110,18 @@ class FakeBridgeClient:
 
     async def cancel_conversation(self, conversation_id: str):
         return {"conversation_id": conversation_id, "cancelled": True}
+
+    async def update_conversation_annotations(
+        self,
+        conversation_id: str,
+        starred: bool | None = None,
+        pinned: bool | None = None,
+    ):
+        return {
+            "conversation_id": conversation_id,
+            "starred": bool(starred) if starred is not None else False,
+            "pinned": bool(pinned) if pinned is not None else False,
+        }
 
     async def inspect_file(self, path: str, start_line: int = 0, end_line: int = 0):
         return {
@@ -484,6 +506,18 @@ def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypat
         assert insp.status_code == 200
         assert insp.json()["additions"] == 1
         assert "+new = 2" in insp.json()["diff"]
+
+        assert 'id="empty-favorites"' in home.text
+        no_csrf_fav = client.post("/api/workspace/conversations/conv-101/annotations", json={"starred": True})
+        assert no_csrf_fav.status_code == 403
+        fav_resp = client.post(
+            "/api/workspace/conversations/conv-101/annotations",
+            headers={"X-CSRF-Token": csrf},
+            json={"starred": True, "pinned": True},
+        )
+        assert fav_resp.status_code == 200
+        assert fav_resp.json()["starred"] is True
+        assert fav_resp.json()["pinned"] is True
 
 
 def test_workstation_file_inspector_security_and_git_diff():
