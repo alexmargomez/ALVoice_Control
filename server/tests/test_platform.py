@@ -433,6 +433,7 @@ def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypat
     )
     assert sanitized["messages"][0]["text"] == "Revisa los logs"
     assert "<resumen_voz>" not in sanitized["messages"][1]["text"]
+    assert sanitized["spoken_summary"] == "Listo, ya separé los botones de audio y dejé la voz natural configurada."
 
     async def fake_synth(text: str, voice: str, rate: str) -> bytes:
         assert voice == "es-CO-SalomeNeural"
@@ -522,6 +523,8 @@ def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypat
         assert 'id="toast-banner"' in home.text
         assert 'id="nav-notifications"' in home.text
         assert 'id="context-running-badge"' in home.text
+        assert 'id="btn-refresh-chat"' in home.text
+        assert 'id="pull-refresh-indicator"' in home.text
         sw_text = client.get("/sw.js").text
         assert "notificationclick" in sw_text
 

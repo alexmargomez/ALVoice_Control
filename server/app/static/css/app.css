@@ -336,7 +336,7 @@ html, body {
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
-  max-width: calc(100vw - 116px);
+  max-width: calc(100vw - 160px);
   height: 40px;
   padding: 0 0.8rem;
   border-radius: 999px;
@@ -468,6 +468,28 @@ html, body {
 .icon-btn svg {
   width: 20px;
   height: 20px;
+}
+
+.icon-btn.is-spinning svg {
+  animation: spinRefresh 0.75s linear infinite;
+}
+
+@keyframes spinRefresh {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.pull-refresh-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.42rem 0.85rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
 .alert-pip {

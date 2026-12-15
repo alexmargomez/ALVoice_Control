@@ -12,6 +12,7 @@
   const btnToastClose = document.getElementById("btn-toast-close");
   const tunnelDot = document.getElementById("tunnel-dot");
   const tunnelLabel = document.getElementById("tunnel-label");
+  const btnRefreshChat = document.getElementById("btn-refresh-chat");
   const btnNewChat = document.getElementById("btn-new-chat");
   const btnOpenMenu = document.getElementById("btn-open-menu");
   const btnCloseMenu = document.getElementById("btn-close-menu");
@@ -56,6 +57,8 @@
 
   // Conversation Stream & Unified Composer
   const chatStream = document.getElementById("chat-stream");
+  const pullRefreshIndicator = document.getElementById("pull-refresh-indicator");
+  const pullRefreshText = document.getElementById("pull-refresh-text");
   const emptyState = document.getElementById("empty-state");
   const emptyHeading = document.getElementById("empty-heading");
   const emptySubtitle = document.getElementById("empty-subtitle");
@@ -142,6 +145,12 @@
   let toastHideTimer = null;
   let toastTargetConv = null;
   let convPollTimer = null;
+  let activeConvLiveTimer = null;
+  let activeConvSignature = "";
+  let activeConvUpdatedAt = "";
+  let isRefreshingWorkspace = false;
+  const lastSpokenSigByConv = new Map();
+  const wsHandledCompletionAt = new Map();
 
   // Speech & WebAudio
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -290,6 +299,12 @@
     activeConversationId = "";
     activeConversationTitle = "";
     activeProjectFolder = "";
+    activeConvSignature = "";
+    activeConvUpdatedAt = "";
+    if (activeConvLiveTimer) {
+      clearTimeout(activeConvLiveTimer);
+      activeConvLiveTimer = null;
+    }
     pendingNewTurn = false;
     isWorking = false;
     btnCancelTask.classList.add("hidden");
@@ -1185,6 +1200,7 @@
       if (evConvId) {
         workingConversationIds.delete(evConvId);
         markRecentlyNotified(evConvId);
+        wsHandledCompletionAt.set(evConvId, Date.now());
       }
       const isCurrent = !evConvId || evConvId === activeConversationId;
       if (isCurrent) {
@@ -1207,6 +1223,8 @@
             { silentToast: true }
           );
         }
+        // Sync live signature silently so background sync doesn't re-render or double-speak
+        refreshActiveConversation({ initialLoad: true, silentRender: true });
       } else {
         notifyTaskFinished({
           id: evConvId,
@@ -1304,6 +1322,12 @@
   btnNewChat.addEventListener("click", () => {
     activeConversationId = "";
     activeConversationTitle = "";
+    activeConvSignature = "";
+    activeConvUpdatedAt = "";
+    if (activeConvLiveTimer) {
+      clearTimeout(activeConvLiveTimer);
+      activeConvLiveTimer = null;
+    }
     pendingNewTurn = false;
     isWorking = false;
     btnCancelTask.classList.add("hidden");
@@ -1754,6 +1778,7 @@
     } else {
       setVoiceUiState("listening", "Escuchando continuamente...");
       acquireWakeLock();
+      scheduleActiveConversationLivePoll();
     }
 
     if (!startRecognitionNow()) {
@@ -1871,7 +1896,204 @@
     }
   }
 
-  // Context Picker Sheet (Running Processes, Favorites & Recent Conversations)
+  // Context Picker Sheet & Real-Time Open Conversation Sync
+  function computeConversationSignatures(detail) {
+    const msgs = Array.isArray(detail.messages) ? detail.messages : [];
+    const last = msgs.length ? msgs[msgs.length - 1] : null;
+    const lastText = (last && last.text) || "";
+    const finalText = detail.final_result || "";
+    const fullSig = `${msgs.length}:${(last && last.role) || ""}:${lastText.length}:${lastText.slice(-32)}:${finalText.length}`;
+
+    const assistantMsgs = msgs.filter((m) => m && m.role !== "user");
+    const lastAsst = assistantMsgs.length ? assistantMsgs[assistantMsgs.length - 1] : null;
+    const asstText = (lastAsst && lastAsst.text) || finalText;
+    const assistantSig = asstText ? `${assistantMsgs.length}:${asstText.length}:${asstText.slice(-40)}` : "";
+    return { fullSig, assistantSig };
+  }
+
+  function scheduleActiveConversationLivePoll() {
+    if (activeConvLiveTimer) {
+      clearTimeout(activeConvLiveTimer);
+      activeConvLiveTimer = null;
+    }
+    if (!activeConversationId) return;
+
+    const externallyRunning = isWorking && !workingConversationIds.has(activeConversationId);
+    const delayMs = externallyRunning ? 2200 : continuousMode ? 4200 : 8000;
+
+    activeConvLiveTimer = setTimeout(() => {
+      if (!activeConversationId) return;
+      if (document.visibilityState === "visible" || continuousMode) {
+        refreshActiveConversation({ initialLoad: false, allowAutoSpeak: true });
+      } else {
+        scheduleActiveConversationLivePoll();
+      }
+    }, delayMs);
+  }
+
+  async function refreshActiveConversation(opts = {}) {
+    const targetId = activeConversationId;
+    if (!targetId) return;
+
+    try {
+      const detailResp = await fetch(`/api/workspace/conversations/${encodeURIComponent(targetId)}`);
+      if (!detailResp.ok || targetId !== activeConversationId) {
+        scheduleActiveConversationLivePoll();
+        return;
+      }
+      const detail = await detailResp.json();
+      if (targetId !== activeConversationId) return;
+
+      activeConversationTitle = detail.title || activeConversationTitle;
+      activeProjectFolder = detail.project_name || activeProjectFolder;
+      activeConvUpdatedAt = detail.updated_at || activeConvUpdatedAt;
+
+      const stillRunning = detail.run_state === "RUN_STATE_RUNNING" || workingConversationIds.has(targetId);
+      isWorking = stillRunning;
+      btnCancelTask.classList.toggle("hidden", !stillRunning);
+      updateContextPill();
+
+      const { fullSig, assistantSig } = computeConversationSignatures(detail);
+
+      if (opts.silentRender) {
+        activeConvSignature = fullSig;
+        if (assistantSig) lastSpokenSigByConv.set(targetId, assistantSig);
+        scheduleActiveConversationLivePoll();
+        return;
+      }
+
+      const wasNearBottom =
+        chatStream.scrollHeight - chatStream.scrollTop - chatStream.clientHeight < 130;
+      const savedScrollTop = chatStream.scrollTop;
+
+      if (opts.initialLoad || fullSig !== activeConvSignature) {
+        activeConvSignature = fullSig;
+        renderFullConversationHistory(detail.messages || [], detail.final_result || "");
+        if (!opts.initialLoad && !wasNearBottom) {
+          requestAnimationFrame(() => {
+            chatStream.scrollTop = savedScrollTop;
+          });
+        }
+      }
+
+      if (stillRunning) {
+        const stepLabel = detail.last_tool
+          ? `Ejecutando ${detail.last_tool} (paso ${detail.step_count || 1})...`
+          : "Ejecutando en estación local...";
+        showWorkingTurn(stepLabel);
+      } else {
+        clearWorkingTurn();
+      }
+
+      if (opts.initialLoad) {
+        lastSpokenSigByConv.set(targetId, assistantSig);
+      } else if (opts.allowAutoSpeak && !stillRunning && assistantSig) {
+        const prevSpoken = lastSpokenSigByConv.get(targetId) || "";
+        const wsRecent = Date.now() - (wsHandledCompletionAt.get(targetId) || 0) < 10000;
+        if (assistantSig !== prevSpoken) {
+          lastSpokenSigByConv.set(targetId, assistantSig);
+          if (continuousMode && !wsRecent && detail.spoken_summary) {
+            speakResponse(detail.spoken_summary);
+          }
+        }
+      }
+    } catch {
+      if (opts.initialLoad) {
+        clearWorkingTurn();
+        syncEmptyStateVisibility();
+      }
+    }
+    scheduleActiveConversationLivePoll();
+  }
+
+  async function manualRefreshWorkspace() {
+    if (isRefreshingWorkspace) return;
+    isRefreshingWorkspace = true;
+    if (btnRefreshChat) btnRefreshChat.classList.add("is-spinning");
+    try {
+      await Promise.all([
+        refreshWorkstationStatus(),
+        syncConversationsSnapshot(),
+        activeConversationId
+          ? refreshActiveConversation({ initialLoad: false, allowAutoSpeak: true })
+          : Promise.resolve(),
+      ]);
+    } finally {
+      isRefreshingWorkspace = false;
+      if (btnRefreshChat) btnRefreshChat.classList.remove("is-spinning");
+    }
+  }
+
+  if (btnRefreshChat) {
+    btnRefreshChat.addEventListener("click", manualRefreshWorkspace);
+  }
+
+  // Mobile Pull-to-Refresh Gesture on Chat Stream
+  let pullStartY = 0;
+  let pullStartX = 0;
+  let isPullingTop = false;
+  let pullArmed = false;
+
+  if (chatStream) {
+    chatStream.addEventListener(
+      "touchstart",
+      (ev) => {
+        if (chatStream.scrollTop <= 2 && ev.touches.length === 1 && !isRefreshingWorkspace) {
+          pullStartY = ev.touches[0].clientY;
+          pullStartX = ev.touches[0].clientX;
+          isPullingTop = true;
+          pullArmed = false;
+        } else {
+          isPullingTop = false;
+        }
+      },
+      { passive: true }
+    );
+
+    chatStream.addEventListener(
+      "touchmove",
+      (ev) => {
+        if (!isPullingTop || ev.touches.length !== 1) return;
+        if (chatStream.scrollTop > 2) {
+          isPullingTop = false;
+          if (pullRefreshIndicator) pullRefreshIndicator.classList.add("hidden");
+          return;
+        }
+        const dy = ev.touches[0].clientY - pullStartY;
+        const dx = ev.touches[0].clientX - pullStartX;
+        if (dy > 20 && dy > Math.abs(dx) * 1.3) {
+          pullArmed = dy >= 72;
+          if (pullRefreshIndicator && pullRefreshText) {
+            pullRefreshText.textContent = pullArmed
+              ? "Suelta para actualizar"
+              : "Desliza hacia abajo para actualizar";
+            pullRefreshIndicator.classList.remove("hidden");
+          }
+        }
+      },
+      { passive: true }
+    );
+
+    const finishPullGesture = async () => {
+      if (!isPullingTop) return;
+      isPullingTop = false;
+      if (pullArmed) {
+        pullArmed = false;
+        if (pullRefreshIndicator && pullRefreshText) {
+          pullRefreshText.textContent = "Actualizando...";
+          pullRefreshIndicator.classList.remove("hidden");
+        }
+        await manualRefreshWorkspace();
+      }
+      if (pullRefreshIndicator) {
+        pullRefreshIndicator.classList.add("hidden");
+      }
+    };
+
+    chatStream.addEventListener("touchend", finishPullGesture, { passive: true });
+    chatStream.addEventListener("touchcancel", finishPullGesture, { passive: true });
+  }
+
   async function openConversationItem(c) {
     const targetId = typeof c === "string" ? c : c.id;
     if (!targetId) return;
@@ -1883,6 +2105,8 @@
     activeConversationId = convObj.id;
     activeConversationTitle = convObj.title || activeConversationTitle;
     activeProjectFolder = convObj.project_name || "";
+    activeConvSignature = "";
+    activeConvUpdatedAt = convObj.updated_at || "";
     const runningNow = convObj.run_state === "RUN_STATE_RUNNING" || workingConversationIds.has(convObj.id);
     isWorking = runningNow;
     btnCancelTask.classList.toggle("hidden", !runningNow);
@@ -1892,23 +2116,7 @@
     messagesList.innerHTML = "";
     showWorkingTurn("Cargando conversación...");
 
-    const detailResp = await fetch(`/api/workspace/conversations/${encodeURIComponent(convObj.id)}`);
-    if (detailResp.ok) {
-      const detail = await detailResp.json();
-      activeConversationTitle = detail.title || activeConversationTitle;
-      activeProjectFolder = detail.project_name || activeProjectFolder;
-      const stillRunning = detail.run_state === "RUN_STATE_RUNNING" || workingConversationIds.has(convObj.id);
-      isWorking = stillRunning;
-      btnCancelTask.classList.toggle("hidden", !stillRunning);
-      updateContextPill();
-      renderFullConversationHistory(detail.messages || [], detail.final_result || "");
-      if (stillRunning) {
-        showWorkingTurn("Ejecutando en estación local...");
-      }
-    } else {
-      clearWorkingTurn();
-      syncEmptyStateVisibility();
-    }
+    await refreshActiveConversation({ initialLoad: true, allowAutoSpeak: false });
   }
 
   function renderEmptyFavorites() {
@@ -2025,6 +2233,17 @@
     renderEmptyFavorites();
     if (contextModal && !contextModal.classList.contains("hidden") && sheetMode === "conversations") {
       renderSheetItems();
+    }
+
+    if (activeConversationId) {
+      const openSnap = items.find((c) => c.id === activeConversationId);
+      if (
+        openSnap &&
+        ((openSnap.updated_at && openSnap.updated_at !== activeConvUpdatedAt) ||
+          (openSnap.run_state === "RUN_STATE_RUNNING") !== isWorking)
+      ) {
+        refreshActiveConversation({ initialLoad: false, allowAutoSpeak: true });
+      }
     }
 
     const anyRunning = items.some((c) => c.run_state === "RUN_STATE_RUNNING") || workingConversationIds.size > 0;
