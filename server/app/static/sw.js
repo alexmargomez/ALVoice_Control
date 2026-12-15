@@ -1,4 +1,4 @@
-const CACHE_NAME = "alvoice-static-v12";
+const CACHE_NAME = "alvoice-static-v14";
 const STATIC_SHELL = [
   "/static/manifest.json",
   "/static/icons/icon-192.png",
@@ -52,4 +52,27 @@ self.addEventListener("fetch", (event) => {
         .catch(() => caches.match(request))
     );
   }
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const convId = (event.notification.data && event.notification.data.conversationId) || "";
+  const targetUrl = convId ? `/?conversation_id=${encodeURIComponent(convId)}` : "/";
+
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientsList) => {
+      for (const client of clientsList) {
+        if (client.url.startsWith(self.location.origin) && "focus" in client) {
+          if (convId) {
+            client.postMessage({ type: "open_conversation", conversationId: convId });
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
 });

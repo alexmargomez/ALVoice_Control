@@ -91,8 +91,10 @@ def sanitize_conversation_payload(detail: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(detail, dict):
         return detail
     copy_data = dict(detail)
-    if isinstance(copy_data.get("final_result"), str):
-        copy_data["final_result"] = strip_voice_metadata(copy_data["final_result"])
+    raw_final = copy_data.get("final_result")
+    if isinstance(raw_final, str):
+        copy_data["spoken_summary"] = build_spoken_summary(raw_final) if raw_final.strip() else ""
+        copy_data["final_result"] = strip_voice_metadata(raw_final)
     raw_msgs = copy_data.get("messages")
     if isinstance(raw_msgs, list):
         clean_msgs = []
@@ -260,7 +262,14 @@ class VoiceExecutionOrchestrator:
                     started_at=started_at,
                 )
                 payload = serialize_execution_log(log_row)
-            await emit({"type": "execution_error", "error": err_msg, "log": payload})
+            await emit(
+                {
+                    "type": "execution_error",
+                    "conversation_id": resolved_conv_id,
+                    "error": err_msg,
+                    "log": payload,
+                }
+            )
             return payload
 
 

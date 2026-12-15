@@ -19,8 +19,7 @@ async def voice_websocket(websocket: WebSocket):
         return
 
     await websocket.accept()
-    active_task: asyncio.Task | None = None
-    cancel_event = asyncio.Event()
+    active_entries: list[dict[str, Any]] = []
 
     async def safe_send(message: dict[str, Any]) -> None:
         try:
@@ -40,8 +39,18 @@ async def voice_websocket(websocket: WebSocket):
                 continue
 
             if action == "cancel":
-                if active_task and not active_task.done():
-                    cancel_event.set()
+                target_conv = (msg.get("conversation_id") or "").strip()
+                matched = [
+                    entry
+                    for entry in active_entries
+                    if not entry["task"].done() and (not target_conv or entry["conversation_id"] == target_conv)
+                ]
+                if matched:
+                    if target_conv:
+                        for entry in matched:
+                            entry["cancel_event"].set()
+                    else:
+                        matched[-1]["cancel_event"].set()
                 else:
                     await safe_send({"type": "idle"})
                 continue
@@ -50,20 +59,32 @@ async def voice_websocket(websocket: WebSocket):
                 prompt = (msg.get("prompt") or "").strip()
                 if not prompt:
                     continue
-                if active_task and not active_task.done():
-                    cancel_event.set()
-                    try:
-                        await asyncio.wait_for(active_task, timeout=4.0)
-                    except asyncio.TimeoutError:
-                        active_task.cancel()
 
-                cancel_event = asyncio.Event()
                 conv_id = (msg.get("conversation_id") or "").strip()
                 proj_folder = (msg.get("project_folder") or "").strip()
                 selected_model = (msg.get("model") or "").strip()
                 voice_reply = bool(msg.get("voice_reply"))
 
-                active_task = asyncio.create_task(
+                # If re-sending in the same conversation, detach only its previous local poll watcher without cancelling the PC task
+                if conv_id:
+                    for old_entry in list(active_entries):
+                        if old_entry["conversation_id"] == conv_id and not old_entry["task"].done():
+                            old_entry["task"].cancel()
+
+                cancel_event = asyncio.Event()
+                entry: dict[str, Any] = {
+                    "conversation_id": conv_id,
+                    "cancel_event": cancel_event,
+                    "task": None,
+                }
+
+                async def tracked_emit(message: dict[str, Any], target_entry: dict[str, Any] = entry) -> None:
+                    resolved = (message.get("conversation_id") or "").strip()
+                    if resolved:
+                        target_entry["conversation_id"] = resolved
+                    await safe_send(message)
+
+                task = asyncio.create_task(
                     voice_orchestrator.execute_turn(
                         prompt=prompt,
                         username=username,
@@ -71,10 +92,14 @@ async def voice_websocket(websocket: WebSocket):
                         project_folder=proj_folder,
                         model=selected_model,
                         voice_reply=voice_reply,
-                        emit=safe_send,
+                        emit=tracked_emit,
                         cancel_event=cancel_event,
                     )
                 )
+                entry["task"] = task
+                active_entries.append(entry)
+                task.add_done_callback(lambda t, item=entry: active_entries.remove(item) if item in active_entries else None)
     except WebSocketDisconnect:
-        if active_task and not active_task.done():
-            active_task.cancel()
+        for entry in list(active_entries):
+            if entry["task"] and not entry["task"].done():
+                entry["task"].cancel()

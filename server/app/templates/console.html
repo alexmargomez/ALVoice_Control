@@ -12,19 +12,25 @@
   <link rel="manifest" href="/static/manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="/static/css/app.css?v=12">
+  <link rel="stylesheet" href="/static/css/app.css?v=14">
 </head>
 <body class="app-body">
   <header class="app-header">
     <button id="btn-open-context" type="button" class="context-pill" aria-label="Cambiar conversación o proyecto">
       <span id="tunnel-dot" class="status-dot" title="Estado del túnel"></span>
       <span id="active-context-title" class="context-pill-text">Nueva conversación</span>
+      <span id="context-running-badge" class="context-running-badge hidden tabular-nums"></span>
       <svg class="icon-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <path d="M5.5 7.75L10 12.25L14.5 7.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     </button>
 
     <div class="header-actions">
+      <button id="btn-refresh-chat" type="button" class="icon-btn" title="Actualizar conversación y procesos" aria-label="Actualizar">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0 2.05 5.4M20 4v7h-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
       <button id="btn-new-chat" type="button" class="icon-btn" title="Nueva conversación" aria-label="Nueva conversación">
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
@@ -39,8 +45,26 @@
     </div>
   </header>
 
+  <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite">
+    <div class="toast-banner-text">
+      <span class="pulse-dot"></span>
+      <span id="toast-message">Tarea completada</span>
+    </div>
+    <div class="toast-banner-actions">
+      <button id="btn-toast-open" type="button" class="btn btn-primary btn-sm hidden">Abrir</button>
+      <button id="btn-toast-close" type="button" class="icon-btn toast-close-btn" aria-label="Cerrar aviso">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
   <!-- VIEW 1: FULL-CANVAS CONVERSATION & UNIFIED VOICE DOCK -->
   <main id="view-voice" class="chat-workspace">
+    <div id="pull-refresh-indicator" class="pull-refresh-indicator hidden" aria-hidden="true">
+      <span id="pull-refresh-text">Desliza para actualizar</span>
+    </div>
     <div id="chat-stream" class="chat-stream" aria-live="polite">
       <div class="chat-column">
         <section id="empty-state" class="empty-stage">
@@ -263,6 +287,10 @@
           <span>Descargar / Instalar App</span>
           <span id="menu-install-badge" class="badge badge-project">App</span>
         </button>
+        <button id="nav-notifications" type="button" class="menu-item menu-item-between">
+          <span>Notificaciones al terminar</span>
+          <span id="menu-notif-badge" class="badge badge-project">Activar</span>
+        </button>
         <button id="btn-theme" type="button" class="menu-item">
           <span id="theme-label">Cambiar tema (Claro / Oscuro)</span>
         </button>
@@ -381,6 +409,6 @@
     </div>
   </div>
 
-  <script src="/static/js/voice_console.js?v=12"></script>
+  <script src="/static/js/voice_console.js?v=14"></script>
 </body>
 </html>
