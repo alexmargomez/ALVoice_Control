@@ -519,6 +519,94 @@ def test_concise_spoken_summary_tag_separation_and_neural_tts_endpoint(monkeypat
         assert fav_resp.json()["starred"] is True
         assert fav_resp.json()["pinned"] is True
 
+        assert 'id="toast-banner"' in home.text
+        assert 'id="nav-notifications"' in home.text
+        assert 'id="context-running-badge"' in home.text
+        sw_text = client.get("/sw.js").text
+        assert "notificationclick" in sw_text
+
+
+def test_parallel_conversations_do_not_cancel_each_other_and_running_sorted_first(monkeypatch):
+    import asyncio
+
+    class ConcurrentFakeBridge(FakeBridgeClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.cancelled_ids: list[str] = []
+            self.polls_by_conv: dict[str, int] = {}
+
+        async def create_conversation(self, prompt: str, title: str = "", project_folder: str = "", project_id: str = "", model: str = "inherit"):
+            cid = f"conv-{len(self.polls_by_conv) + 1}"
+            self.polls_by_conv[cid] = 0
+            return {"conversation_id": cid, "project_folder": project_folder, "run_state": "RUN_STATE_RUNNING"}
+
+        async def get_conversation(self, conversation_id: str):
+            cnt = self.polls_by_conv.get(conversation_id, 0) + 1
+            self.polls_by_conv[conversation_id] = cnt
+            if cnt < 3:
+                return {
+                    "id": conversation_id,
+                    "title": f"Task {conversation_id}",
+                    "run_state": "RUN_STATE_RUNNING",
+                    "project_name": "",
+                    "step_count": cnt,
+                    "last_tool": "run_command",
+                    "final_result": "",
+                    "files_affected": [],
+                }
+            return {
+                "id": conversation_id,
+                "title": f"Task {conversation_id}",
+                "run_state": "RUN_STATE_IDLE",
+                "project_name": "",
+                "step_count": 3,
+                "last_tool": "run_command",
+                "final_result": f"Done {conversation_id}",
+                "files_affected": [],
+            }
+
+        async def cancel_conversation(self, conversation_id: str):
+            self.cancelled_ids.append(conversation_id)
+            return {"conversation_id": conversation_id, "cancelled": True}
+
+    concurrent_bridge = ConcurrentFakeBridge()
+    monkeypatch.setattr(ws_routes, "voice_orchestrator", VoiceExecutionOrchestrator(client=concurrent_bridge, poll_interval=0.05))
+
+    create_or_update_admin("parallel_user", "StrongPass#2026!Secure", reset_mfa=True)
+    with TestClient(app) as client:
+        r1 = client.post("/api/auth/login", json={"username": "parallel_user", "password": "StrongPass#2026!Secure"}).json()
+        code = generate_current_totp(r1["manual_secret"])
+        client.post("/api/auth/verify-mfa", json={"challenge_token": r1["challenge_token"], "totp_code": code})
+
+        with client.websocket_connect("/ws/voice") as ws:
+            assert ws.receive_json()["type"] == "session_ready"
+            ws.send_json({"action": "utterance", "prompt": "First parallel task"})
+            ws.send_json({"action": "utterance", "prompt": "Second parallel task"})
+
+            completed_ids = set()
+            for _ in range(16):
+                ev = ws.receive_json()
+                if ev["type"] == "execution_completed":
+                    completed_ids.add(ev["conversation_id"])
+                    if len(completed_ids) == 2:
+                        break
+            assert completed_ids == {"conv-1", "conv-2"}
+            assert concurrent_bridge.cancelled_ids == []
+
+    # Verify workstation list_conversations sorts running first, then favorites, then recent
+    async def fake_rpc(path: str, payload: dict):
+        return {
+            "conversations": [
+                {"id": "recent-1", "annotations": {"title": "Recent"}, "state": {"runState": "RUN_STATE_IDLE"}, "metadata": {}},
+                {"id": "fav-1", "annotations": {"title": "Fav", "starred": True}, "state": {"runState": "RUN_STATE_IDLE"}, "metadata": {}},
+                {"id": "run-1", "annotations": {"title": "Running"}, "state": {"runState": "RUN_STATE_RUNNING"}, "metadata": {}},
+            ]
+        }
+
+    monkeypatch.setattr(local_bridge_agent, "call_daemon_rpc", fake_rpc)
+    sorted_res = asyncio.run(local_bridge_agent.list_conversations(limit=10))
+    assert [c["id"] for c in sorted_res["conversations"]] == ["run-1", "fav-1", "recent-1"]
+
 
 def test_workstation_file_inspector_security_and_git_diff():
     from fastapi import HTTPException

@@ -360,6 +360,62 @@ html, body {
   white-space: nowrap;
 }
 
+.context-running-badge {
+  flex-shrink: 0;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.toast-banner {
+  position: fixed;
+  top: calc(62px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100vw - 1.5rem), 540px);
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.62rem 0.75rem 0.62rem 0.9rem;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--accent);
+  box-shadow: var(--shadow-overlay);
+}
+
+.toast-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.toast-banner-text span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toast-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.toast-close-btn {
+  width: 30px;
+  height: 30px;
+}
+
 .icon-chevron {
   width: 16px;
   height: 16px;
@@ -1564,6 +1620,22 @@ html, body {
   border-color: var(--accent);
 }
 
+.sheet-item-running {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.sheet-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.running-inline-dot {
+  flex-shrink: 0;
+}
+
 .sheet-item-title {
   font-size: 0.9rem;
   font-weight: 600;
@@ -1665,6 +1737,11 @@ html, body {
 .fav-quick-pill-star {
   color: #F59E0B;
   flex-shrink: 0;
+}
+
+.fav-quick-pill-running {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .fav-quick-pill-text {

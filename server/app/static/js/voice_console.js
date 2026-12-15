@@ -5,6 +5,11 @@
   // Header & Slide-Over Menu
   const btnOpenContext = document.getElementById("btn-open-context");
   const activeContextTitle = document.getElementById("active-context-title");
+  const contextRunningBadge = document.getElementById("context-running-badge");
+  const toastBanner = document.getElementById("toast-banner");
+  const toastMessage = document.getElementById("toast-message");
+  const btnToastOpen = document.getElementById("btn-toast-open");
+  const btnToastClose = document.getElementById("btn-toast-close");
   const tunnelDot = document.getElementById("tunnel-dot");
   const tunnelLabel = document.getElementById("tunnel-label");
   const btnNewChat = document.getElementById("btn-new-chat");
@@ -17,6 +22,8 @@
   const navGoSsh = document.getElementById("nav-go-ssh");
   const navInstallApp = document.getElementById("nav-install-app");
   const menuInstallBadge = document.getElementById("menu-install-badge");
+  const navNotifications = document.getElementById("nav-notifications");
+  const menuNotifBadge = document.getElementById("menu-notif-badge");
   const btnTheme = document.getElementById("btn-theme");
   const themeLabel = document.getElementById("theme-label");
   const btnLogout = document.getElementById("btn-logout");
@@ -127,6 +134,14 @@
   let wakeLockSentinel = null;
   let currentInspectorData = null;
   let inspectorActiveTab = "diff";
+  let pendingNewTurn = false;
+  const workingConversationIds = new Set();
+  const knownRunStates = new Map();
+  const recentlyNotifiedAt = new Map();
+  let swRegistration = null;
+  let toastHideTimer = null;
+  let toastTargetConv = null;
+  let convPollTimer = null;
 
   // Speech & WebAudio
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -275,6 +290,9 @@
     activeConversationId = "";
     activeConversationTitle = "";
     activeProjectFolder = "";
+    pendingNewTurn = false;
+    isWorking = false;
+    btnCancelTask.classList.add("hidden");
     clearWorkingTurn();
     messagesList.innerHTML = "";
     syncEmptyStateVisibility();
@@ -981,21 +999,180 @@
     };
   }
 
-  function handleServerEvent(msg) {
-    if (msg.type === "execution_started") {
-      isWorking = true;
-      btnCancelTask.classList.remove("hidden");
-      activeConversationId = msg.conversation_id || activeConversationId;
-      activeProjectFolder = msg.project_folder || activeProjectFolder;
-      updateContextPill();
-      showWorkingTurn("Procesando en estación local...");
-      if (voiceMode !== "dictate") {
-        setVoiceUiState("working", "Ejecutando en estación local...");
+  function playCompletionChime() {
+    if (isSpeaking) return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const now = ctx.currentTime;
+      [587.33, 880].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.08, now + idx * 0.11 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.11);
+        osc.stop(now + idx * 0.11 + 0.24);
+      });
+      setTimeout(() => ctx.close().catch(() => {}), 500);
+    } catch {}
+  }
+
+  function syncNotificationsUi() {
+    if (!menuNotifBadge) return;
+    if (!("Notification" in window)) {
+      menuNotifBadge.textContent = "No disp.";
+      menuNotifBadge.className = "badge badge-project";
+      return;
+    }
+    const perm = Notification.permission;
+    if (perm === "granted") {
+      menuNotifBadge.textContent = "Activas";
+      menuNotifBadge.className = "badge badge-completed";
+    } else if (perm === "denied") {
+      menuNotifBadge.textContent = "Bloqueadas";
+      menuNotifBadge.className = "badge badge-error";
+    } else {
+      menuNotifBadge.textContent = "Activar";
+      menuNotifBadge.className = "badge badge-project";
+    }
+  }
+
+  function hideToastBanner() {
+    if (toastHideTimer) {
+      clearTimeout(toastHideTimer);
+      toastHideTimer = null;
+    }
+    if (toastBanner) toastBanner.classList.add("hidden");
+    toastTargetConv = null;
+  }
+
+  function showToastBanner(message, conv = null) {
+    if (!toastBanner || !toastMessage) return;
+    if (toastHideTimer) clearTimeout(toastHideTimer);
+    toastTargetConv = conv && conv.id ? conv : null;
+    toastMessage.textContent = message;
+    if (btnToastOpen) {
+      btnToastOpen.classList.toggle("hidden", !toastTargetConv);
+    }
+    toastBanner.classList.remove("hidden");
+    toastHideTimer = setTimeout(hideToastBanner, 8500);
+  }
+
+  if (btnToastClose) {
+    btnToastClose.addEventListener("click", hideToastBanner);
+  }
+  if (btnToastOpen) {
+    btnToastOpen.addEventListener("click", () => {
+      const target = toastTargetConv;
+      hideToastBanner();
+      if (target) openConversationItem(target);
+    });
+  }
+
+  if (navNotifications) {
+    navNotifications.addEventListener("click", async () => {
+      if (!("Notification" in window)) {
+        closeDrawer();
+        showToastBanner("Este navegador no soporta notificaciones del sistema.");
+        return;
       }
+      if (Notification.permission === "denied") {
+        closeDrawer();
+        showToastBanner("Permiso de notificaciones bloqueado en los ajustes del navegador.");
+        return;
+      }
+      const perm = Notification.permission === "granted"
+        ? "granted"
+        : await Notification.requestPermission().catch(() => "default");
+      syncNotificationsUi();
+      closeDrawer();
+      if (perm === "granted") {
+        showToastBanner("Notificaciones activadas: te avisaremos al terminar cada tarea.");
+      }
+    });
+  }
+
+  function markRecentlyNotified(convId) {
+    if (!convId) return;
+    recentlyNotifiedAt.set(convId, Date.now());
+  }
+
+  function wasRecentlyNotified(convId) {
+    if (!convId) return false;
+    const ts = recentlyNotifiedAt.get(convId) || 0;
+    return Date.now() - ts < 15000;
+  }
+
+  async function notifyTaskFinished(conv, opts = {}) {
+    const convId = (conv && conv.id) || "";
+    const title = (conv && conv.title) || "Conversación";
+    const proj = (conv && conv.project_name) || "";
+    const label = proj ? `${proj} · ${title}` : title;
+
+    if (!opts.silentToast) {
+      showToastBanner(`Listo: ${label}`, conv);
+      playCompletionChime();
+    }
+
+    if (!("Notification" in window) || Notification.permission !== "granted") {
+      return;
+    }
+    if (!document.hidden && convId && convId === activeConversationId) {
+      return;
+    }
+
+    const notifTitle = "ALVoice · Tarea finalizada";
+    const notifOpts = {
+      body: label,
+      icon: "/static/icons/icon-192.png",
+      badge: "/static/icons/icon-192.png",
+      tag: convId ? `alvoice-done-${convId}` : "alvoice-done",
+      renotify: true,
+      data: { conversationId: convId },
+    };
+
+    try {
+      const reg = swRegistration || (navigator.serviceWorker && (await navigator.serviceWorker.getRegistration()));
+      if (reg && typeof reg.showNotification === "function") {
+        await reg.showNotification(notifTitle, notifOpts);
+        return;
+      }
+      new Notification(notifTitle, notifOpts);
+    } catch {}
+  }
+
+  function handleServerEvent(msg) {
+    const evConvId = (msg.conversation_id || "").trim();
+
+    if (msg.type === "execution_started") {
+      if (evConvId) workingConversationIds.add(evConvId);
+      const isCurrentTarget = pendingNewTurn || !activeConversationId || (evConvId && evConvId === activeConversationId);
+      if (isCurrentTarget) {
+        pendingNewTurn = false;
+        isWorking = true;
+        btnCancelTask.classList.remove("hidden");
+        activeConversationId = evConvId || activeConversationId;
+        activeProjectFolder = msg.project_folder || activeProjectFolder;
+        updateContextPill();
+        showWorkingTurn("Procesando en estación local...");
+        if (voiceMode !== "dictate") {
+          setVoiceUiState("working", "Ejecutando en estación local...");
+        }
+      }
+      syncConversationsSnapshot();
       return;
     }
 
     if (msg.type === "execution_progress") {
+      if (evConvId && activeConversationId && evConvId !== activeConversationId) {
+        return;
+      }
       const stepDesc = `Ejecutando ${msg.last_tool || "acción"} (paso ${msg.step_count})...`;
       showWorkingTurn(stepDesc);
       if (voiceMode !== "dictate") {
@@ -1005,43 +1182,79 @@
     }
 
     if (msg.type === "execution_completed") {
-      isWorking = false;
-      btnCancelTask.classList.add("hidden");
-      activeConversationId = msg.conversation_id || activeConversationId;
-      activeConversationTitle = msg.conversation_title || activeConversationTitle;
-      activeProjectFolder = msg.project_folder || activeProjectFolder;
-      updateContextPill();
-
-      appendAssistantTurn(msg.final_result || "Tarea completada.", msg.files_affected || []);
-      if (continuousMode) {
-        speakResponse(msg.spoken_summary || "Listo.");
-      } else if (voiceMode !== "dictate") {
-        setVoiceUiState("idle");
+      if (evConvId) {
+        workingConversationIds.delete(evConvId);
+        markRecentlyNotified(evConvId);
       }
+      const isCurrent = !evConvId || evConvId === activeConversationId;
+      if (isCurrent) {
+        isWorking = false;
+        btnCancelTask.classList.add("hidden");
+        activeConversationId = evConvId || activeConversationId;
+        activeConversationTitle = msg.conversation_title || activeConversationTitle;
+        activeProjectFolder = msg.project_folder || activeProjectFolder;
+        updateContextPill();
+
+        appendAssistantTurn(msg.final_result || "Tarea completada.", msg.files_affected || []);
+        if (continuousMode) {
+          speakResponse(msg.spoken_summary || "Listo.");
+        } else if (voiceMode !== "dictate") {
+          setVoiceUiState("idle");
+        }
+        if (document.hidden) {
+          notifyTaskFinished(
+            { id: evConvId, title: activeConversationTitle || "Conversación", project_name: activeProjectFolder },
+            { silentToast: true }
+          );
+        }
+      } else {
+        notifyTaskFinished({
+          id: evConvId,
+          title: msg.conversation_title || "Conversación",
+          project_name: msg.project_folder || "",
+        });
+      }
+      syncConversationsSnapshot();
       return;
     }
 
     if (msg.type === "execution_cancelled") {
-      isWorking = false;
-      btnCancelTask.classList.add("hidden");
-      appendAssistantTurn("*Ejecución detenida.*");
-      if (continuousMode) {
-        speakResponse("Detenido.");
-      } else if (voiceMode !== "dictate") {
-        setVoiceUiState("idle");
+      if (evConvId) {
+        workingConversationIds.delete(evConvId);
+        markRecentlyNotified(evConvId);
       }
+      if (!evConvId || evConvId === activeConversationId) {
+        isWorking = false;
+        btnCancelTask.classList.add("hidden");
+        appendAssistantTurn("*Ejecución detenida.*");
+        if (continuousMode) {
+          speakResponse("Detenido.");
+        } else if (voiceMode !== "dictate") {
+          setVoiceUiState("idle");
+        }
+      }
+      syncConversationsSnapshot();
       return;
     }
 
     if (msg.type === "execution_error") {
-      isWorking = false;
-      btnCancelTask.classList.add("hidden");
-      appendAssistantTurn(`**No se pudo completar la operación:** ${msg.error || "Error de comunicación."}`);
-      if (continuousMode) {
-        speakResponse("Ocurrió un inconveniente al comunicar con la estación.");
-      } else if (voiceMode !== "dictate") {
-        setVoiceUiState("idle");
+      if (evConvId) {
+        workingConversationIds.delete(evConvId);
+        markRecentlyNotified(evConvId);
       }
+      if (!evConvId || evConvId === activeConversationId) {
+        isWorking = false;
+        btnCancelTask.classList.add("hidden");
+        appendAssistantTurn(`**No se pudo completar la operación:** ${msg.error || "Error de comunicación."}`);
+        if (continuousMode) {
+          speakResponse("Ocurrió un inconveniente al comunicar con la estación.");
+        } else if (voiceMode !== "dictate") {
+          setVoiceUiState("idle");
+        }
+      } else {
+        showToastBanner(`Error en conversación: ${msg.error || "No se pudo completar."}`);
+      }
+      syncConversationsSnapshot();
     }
   }
 
@@ -1062,6 +1275,7 @@
 
     stopActiveAudioOutput();
     isSpeaking = false;
+    pendingNewTurn = !activeConversationId;
 
     switchMainView("voice");
     appendUserTurn(clean);
@@ -1081,7 +1295,7 @@
 
   function sendCancel() {
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ action: "cancel" }));
+      ws.send(JSON.stringify({ action: "cancel", conversation_id: activeConversationId }));
     }
   }
 
@@ -1090,6 +1304,9 @@
   btnNewChat.addEventListener("click", () => {
     activeConversationId = "";
     activeConversationTitle = "";
+    pendingNewTurn = false;
+    isWorking = false;
+    btnCancelTask.classList.add("hidden");
     clearWorkingTurn();
     messagesList.innerHTML = "";
     syncEmptyStateVisibility();
@@ -1654,21 +1871,40 @@
     }
   }
 
-  // Context Picker Sheet (Conversations, Favorites & Projects)
+  // Context Picker Sheet (Running Processes, Favorites & Recent Conversations)
   async function openConversationItem(c) {
-    activeConversationId = c.id;
-    activeConversationTitle = c.title;
-    activeProjectFolder = c.project_name || "";
+    const targetId = typeof c === "string" ? c : c.id;
+    if (!targetId) return;
+    const convObj =
+      (typeof c === "object" && c) ||
+      cachedConversations.find((item) => item.id === targetId) || { id: targetId, title: "Conversación" };
+
+    pendingNewTurn = false;
+    activeConversationId = convObj.id;
+    activeConversationTitle = convObj.title || activeConversationTitle;
+    activeProjectFolder = convObj.project_name || "";
+    const runningNow = convObj.run_state === "RUN_STATE_RUNNING" || workingConversationIds.has(convObj.id);
+    isWorking = runningNow;
+    btnCancelTask.classList.toggle("hidden", !runningNow);
     updateContextPill();
     contextModal.classList.add("hidden");
     switchMainView("voice");
     messagesList.innerHTML = "";
     showWorkingTurn("Cargando conversación...");
 
-    const detailResp = await fetch(`/api/workspace/conversations/${encodeURIComponent(c.id)}`);
+    const detailResp = await fetch(`/api/workspace/conversations/${encodeURIComponent(convObj.id)}`);
     if (detailResp.ok) {
       const detail = await detailResp.json();
+      activeConversationTitle = detail.title || activeConversationTitle;
+      activeProjectFolder = detail.project_name || activeProjectFolder;
+      const stillRunning = detail.run_state === "RUN_STATE_RUNNING" || workingConversationIds.has(convObj.id);
+      isWorking = stillRunning;
+      btnCancelTask.classList.toggle("hidden", !stillRunning);
+      updateContextPill();
       renderFullConversationHistory(detail.messages || [], detail.final_result || "");
+      if (stillRunning) {
+        showWorkingTurn("Ejecutando en estación local...");
+      }
     } else {
       clearWorkingTurn();
       syncEmptyStateVisibility();
@@ -1677,51 +1913,136 @@
 
   function renderEmptyFavorites() {
     if (!emptyFavorites) return;
-    const favs = cachedConversations.filter((c) => c.starred || c.pinned);
+    const running = cachedConversations.filter((c) => c.run_state === "RUN_STATE_RUNNING");
+    const favs = cachedConversations.filter(
+      (c) => c.run_state !== "RUN_STATE_RUNNING" && (c.starred || c.pinned)
+    );
     emptyFavorites.innerHTML = "";
-    if (!favs.length) {
+    if (!running.length && !favs.length) {
       emptyFavorites.classList.add("hidden");
       return;
     }
 
-    const label = document.createElement("div");
-    label.className = "empty-favorites-label";
-    label.textContent = "Favoritas";
-    const list = document.createElement("div");
-    list.className = "empty-favorites-list";
+    if (running.length) {
+      const runLabel = document.createElement("div");
+      runLabel.className = "empty-favorites-label";
+      runLabel.textContent = "En ejecución";
+      const runList = document.createElement("div");
+      runList.className = "empty-favorites-list";
+      running.slice(0, 4).forEach((c) => {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "fav-quick-pill fav-quick-pill-running";
+        pill.title = c.project_name ? `${c.project_name} · ${c.title}` : c.title;
+        const dot = document.createElement("span");
+        dot.className = "pulse-dot running-inline-dot";
+        const txt = document.createElement("span");
+        txt.className = "fav-quick-pill-text";
+        txt.textContent = c.title;
+        pill.appendChild(dot);
+        pill.appendChild(txt);
+        pill.addEventListener("click", () => openConversationItem(c));
+        runList.appendChild(pill);
+      });
+      emptyFavorites.appendChild(runLabel);
+      emptyFavorites.appendChild(runList);
+    }
 
-    favs.slice(0, 6).forEach((c) => {
-      const pill = document.createElement("button");
-      pill.type = "button";
-      pill.className = "fav-quick-pill";
-      pill.title = c.project_name ? `${c.project_name} · ${c.title}` : c.title;
+    if (favs.length) {
+      const label = document.createElement("div");
+      label.className = "empty-favorites-label";
+      label.textContent = "Favoritas";
+      const list = document.createElement("div");
+      list.className = "empty-favorites-list";
 
-      const star = document.createElement("span");
-      star.className = "fav-quick-pill-star";
-      star.textContent = "★";
-      const txt = document.createElement("span");
-      txt.className = "fav-quick-pill-text";
-      txt.textContent = c.title;
+      favs.slice(0, 6).forEach((c) => {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "fav-quick-pill";
+        pill.title = c.project_name ? `${c.project_name} · ${c.title}` : c.title;
 
-      pill.appendChild(star);
-      pill.appendChild(txt);
-      pill.addEventListener("click", () => openConversationItem(c));
-      list.appendChild(pill);
-    });
+        const star = document.createElement("span");
+        star.className = "fav-quick-pill-star";
+        star.textContent = "★";
+        const txt = document.createElement("span");
+        txt.className = "fav-quick-pill-text";
+        txt.textContent = c.title;
 
-    emptyFavorites.appendChild(label);
-    emptyFavorites.appendChild(list);
+        pill.appendChild(star);
+        pill.appendChild(txt);
+        pill.addEventListener("click", () => openConversationItem(c));
+        list.appendChild(pill);
+      });
+
+      emptyFavorites.appendChild(label);
+      emptyFavorites.appendChild(list);
+    }
+
     emptyFavorites.classList.remove("hidden");
   }
 
-  async function preloadConversationsForFavorites() {
+  function updateRunningBadgeUi(conversations) {
+    if (!contextRunningBadge) return;
+    const runningCount = conversations.filter((c) => c.run_state === "RUN_STATE_RUNNING").length;
+    if (runningCount > 0) {
+      contextRunningBadge.textContent = runningCount === 1 ? "1 activo" : `${runningCount} activos`;
+      contextRunningBadge.classList.remove("hidden");
+    } else {
+      contextRunningBadge.classList.add("hidden");
+    }
+  }
+
+  function scheduleNextConversationPoll(hasRunning) {
+    if (convPollTimer) clearTimeout(convPollTimer);
+    const delayMs = hasRunning ? 5000 : 20000;
+    convPollTimer = setTimeout(() => {
+      if (document.visibilityState === "visible" || hasRunning) {
+        syncConversationsSnapshot();
+      } else {
+        scheduleNextConversationPoll(false);
+      }
+    }, delayMs);
+  }
+
+  function processConversationsSnapshot(conversations) {
+    const items = Array.isArray(conversations) ? conversations : [];
+    const hadSnapshot = knownRunStates.size > 0;
+
+    items.forEach((c) => {
+      const prevState = knownRunStates.get(c.id);
+      const currState = c.run_state || "RUN_STATE_IDLE";
+      if (hadSnapshot && prevState === "RUN_STATE_RUNNING" && currState !== "RUN_STATE_RUNNING") {
+        if (!wasRecentlyNotified(c.id)) {
+          markRecentlyNotified(c.id);
+          notifyTaskFinished(c);
+        }
+      }
+      knownRunStates.set(c.id, currState);
+    });
+
+    cachedConversations = items;
+    updateRunningBadgeUi(items);
+    renderEmptyFavorites();
+    if (contextModal && !contextModal.classList.contains("hidden") && sheetMode === "conversations") {
+      renderSheetItems();
+    }
+
+    const anyRunning = items.some((c) => c.run_state === "RUN_STATE_RUNNING") || workingConversationIds.size > 0;
+    scheduleNextConversationPoll(anyRunning);
+  }
+
+  async function syncConversationsSnapshot() {
     try {
       const resp = await fetch("/api/workspace/conversations?limit=50");
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        scheduleNextConversationPoll(workingConversationIds.size > 0);
+        return;
+      }
       const cData = await resp.json();
-      cachedConversations = cData.conversations || [];
-      renderEmptyFavorites();
-    } catch {}
+      processConversationsSnapshot(cData.conversations || []);
+    } catch {
+      scheduleNextConversationPoll(workingConversationIds.size > 0);
+    }
   }
 
   async function toggleConversationFavorite(conv) {
@@ -1760,16 +2081,27 @@
     const row = document.createElement("div");
     row.className = "sheet-item-row";
 
+    const isRunning = c.run_state === "RUN_STATE_RUNNING";
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "sheet-item sheet-item-main";
+    btn.className = isRunning ? "sheet-item sheet-item-main sheet-item-running" : "sheet-item sheet-item-main";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "sheet-item-title-row";
+    if (isRunning) {
+      const dot = document.createElement("span");
+      dot.className = "pulse-dot running-inline-dot";
+      titleRow.appendChild(dot);
+    }
     const title = document.createElement("div");
     title.className = "sheet-item-title";
     title.textContent = c.title;
+    titleRow.appendChild(title);
+
     const sub = document.createElement("div");
     sub.className = "sheet-item-sub";
-    sub.textContent = `${c.project_name || "General"} · ${c.run_state === "RUN_STATE_RUNNING" ? "En ejecución" : "Disponible"}`;
-    btn.appendChild(title);
+    sub.textContent = `${c.project_name || "General"} · ${isRunning ? "En ejecución ahora" : "Disponible"}`;
+    btn.appendChild(titleRow);
     btn.appendChild(sub);
     btn.addEventListener("click", () => openConversationItem(c));
 
@@ -1793,7 +2125,11 @@
   async function openContextModal() {
     contextModal.classList.remove("hidden");
     sheetSearch.value = "";
-    sheetList.textContent = "Consultando estación local...";
+    if (!cachedConversations.length && !cachedProjects.length) {
+      sheetList.textContent = "Consultando estación local...";
+    } else {
+      renderSheetItems();
+    }
     try {
       const [convResp, projResp] = await Promise.all([
         fetch("/api/workspace/conversations?limit=50"),
@@ -1801,8 +2137,7 @@
       ]);
       if (convResp.ok) {
         const cData = await convResp.json();
-        cachedConversations = cData.conversations || [];
-        renderEmptyFavorites();
+        processConversationsSnapshot(cData.conversations || []);
       }
       if (projResp.ok) {
         const pData = await projResp.json();
@@ -1810,7 +2145,9 @@
       }
       renderSheetItems();
     } catch {
-      sheetList.textContent = "No fue posible consultar la estación local.";
+      if (!cachedConversations.length) {
+        sheetList.textContent = "No fue posible consultar la estación local.";
+      }
     }
   }
 
@@ -1846,8 +2183,17 @@
         sheetList.textContent = "No hay conversaciones que coincidan.";
         return;
       }
-      const favorites = filtered.filter((c) => c.starred || c.pinned);
-      const regulars = filtered.filter((c) => !(c.starred || c.pinned));
+      const running = filtered.filter((c) => c.run_state === "RUN_STATE_RUNNING");
+      const favorites = filtered.filter((c) => c.run_state !== "RUN_STATE_RUNNING" && (c.starred || c.pinned));
+      const regulars = filtered.filter((c) => c.run_state !== "RUN_STATE_RUNNING" && !(c.starred || c.pinned));
+
+      if (running.length) {
+        const runHeading = document.createElement("div");
+        runHeading.className = "sheet-section-label";
+        runHeading.textContent = "● En ejecución";
+        sheetList.appendChild(runHeading);
+        running.forEach(appendConversationRow);
+      }
 
       if (favorites.length) {
         const favHeading = document.createElement("div");
@@ -1858,7 +2204,7 @@
       }
 
       if (regulars.length) {
-        if (favorites.length) {
+        if (running.length || favorites.length) {
           const recHeading = document.createElement("div");
           recHeading.className = "sheet-section-label";
           recHeading.textContent = "Recientes";
@@ -2243,7 +2589,18 @@
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+      navigator.serviceWorker
+        .register("/sw.js", { scope: "/" })
+        .then((reg) => {
+          swRegistration = reg;
+        })
+        .catch(() => {});
+    });
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      const data = event.data || {};
+      if (data.type === "open_conversation" && data.conversationId) {
+        openConversationItem(data.conversationId);
+      }
     });
   }
 
@@ -2297,13 +2654,17 @@
   }
 
   syncPwaInstallUi();
+  syncNotificationsUi();
   updateContextPill();
   connectWebSocket();
   refreshWorkstationStatus();
-  preloadConversationsForFavorites();
+  syncConversationsSnapshot();
   setInterval(refreshWorkstationStatus, 15000);
 
-  if (!initialHasSshKey) {
+  const initialConvParam = new URLSearchParams(window.location.search).get("conversation_id");
+  if (initialConvParam) {
+    openConversationItem(initialConvParam);
+  } else if (!initialHasSshKey) {
     switchMainView("ssh");
   }
 })();

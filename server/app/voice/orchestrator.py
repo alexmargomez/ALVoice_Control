@@ -260,7 +260,14 @@ class VoiceExecutionOrchestrator:
                     started_at=started_at,
                 )
                 payload = serialize_execution_log(log_row)
-            await emit({"type": "execution_error", "error": err_msg, "log": payload})
+            await emit(
+                {
+                    "type": "execution_error",
+                    "conversation_id": resolved_conv_id,
+                    "error": err_msg,
+                    "log": payload,
+                }
+            )
             return payload
 
 

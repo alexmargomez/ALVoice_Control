@@ -12,13 +12,14 @@
   <link rel="manifest" href="/static/manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="/static/css/app.css?v=12">
+  <link rel="stylesheet" href="/static/css/app.css?v=13">
 </head>
 <body class="app-body">
   <header class="app-header">
     <button id="btn-open-context" type="button" class="context-pill" aria-label="Cambiar conversación o proyecto">
       <span id="tunnel-dot" class="status-dot" title="Estado del túnel"></span>
       <span id="active-context-title" class="context-pill-text">Nueva conversación</span>
+      <span id="context-running-badge" class="context-running-badge hidden tabular-nums"></span>
       <svg class="icon-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <path d="M5.5 7.75L10 12.25L14.5 7.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
@@ -38,6 +39,21 @@
       </button>
     </div>
   </header>
+
+  <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite">
+    <div class="toast-banner-text">
+      <span class="pulse-dot"></span>
+      <span id="toast-message">Tarea completada</span>
+    </div>
+    <div class="toast-banner-actions">
+      <button id="btn-toast-open" type="button" class="btn btn-primary btn-sm hidden">Abrir</button>
+      <button id="btn-toast-close" type="button" class="icon-btn toast-close-btn" aria-label="Cerrar aviso">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </div>
 
   <!-- VIEW 1: FULL-CANVAS CONVERSATION & UNIFIED VOICE DOCK -->
   <main id="view-voice" class="chat-workspace">
@@ -263,6 +279,10 @@
           <span>Descargar / Instalar App</span>
           <span id="menu-install-badge" class="badge badge-project">App</span>
         </button>
+        <button id="nav-notifications" type="button" class="menu-item menu-item-between">
+          <span>Notificaciones al terminar</span>
+          <span id="menu-notif-badge" class="badge badge-project">Activar</span>
+        </button>
         <button id="btn-theme" type="button" class="menu-item">
           <span id="theme-label">Cambiar tema (Claro / Oscuro)</span>
         </button>
@@ -381,6 +401,6 @@
     </div>
   </div>
 
-  <script src="/static/js/voice_console.js?v=12"></script>
+  <script src="/static/js/voice_console.js?v=13"></script>
 </body>
 </html>

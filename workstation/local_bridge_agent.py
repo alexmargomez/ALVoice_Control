@@ -503,7 +503,11 @@ async def list_conversations(limit: int = 40):
                 "starred": bool(ann.get("starred", False)),
             }
         )
-    items.sort(key=lambda item: not (item["starred"] or item["pinned"]))
+    items.sort(
+        key=lambda item: (
+            0 if item["run_state"] == "RUN_STATE_RUNNING" else 1 if (item["starred"] or item["pinned"]) else 2
+        )
+    )
     return {"conversations": items}
 
 
